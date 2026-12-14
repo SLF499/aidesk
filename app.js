@@ -548,7 +548,7 @@ async function renderMcp(root) {
       toast('MCP 服务已保存'); renderMcp(root);
     } catch (e) { toast(e.message, true); }
   });
-  $('#mcpList').innerHTML = state.mcp.length ? state.mcp.map(s => `<div class="card mcp-server"><div class="provider-head"><div><h3>${esc(s.name)} <span class="tag ${s.status === 'connected' ? 'ok' : s.status === 'error' ? 'err' : ''}">${esc(s.status)}</span></h3><p>${esc(s.transport)} · ${esc(s.command || s.url)} ${esc((s.args || []).join(' '))}</p></div>
+  $('#mcpList').innerHTML = state.mcp.length ? state.mcp.map(s => `<div class="card mcp-server"><div class="provider-head"><div><h3>${esc(s.name)} <span class="tag ${s.status === 'connected' ? 'ok' : s.status === 'error' ? 'err' : ''}">${esc(s.status)}</span></h3><p>${s.transport === 'local' ? '浏览器内置 Demo（无需进程）' : esc(s.transport) + ' · ' + esc(s.command || s.url) + ' ' + esc((s.args || []).join(' '))}</p></div>
     <div class="row"><button class="btn sm" data-test="${s.id}">测试 / 发现</button><button class="btn sm danger" data-del="${s.id}">删除</button></div></div>
     <div class="mcp-tools">${(s.tools || []).map(t => `<span class="tag">${esc(t.name)}</span>`).join('') || '<span class="small muted">未发现工具</span>'}</div></div>`).join('') : '<div class="empty"><b>还没有 MCP 服务</b>添加 demo：command=python，args=["mcp_servers/demo_server.py"]</div>';
   $$('[data-test]').forEach(b => b.addEventListener('click', async () => {
