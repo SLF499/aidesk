@@ -5,6 +5,8 @@
 
 **在线地址**：<https://slf499.github.io/aidesk/>
 
+![qr](qr.png)
+
 ## 这个版本能做什么
 
 - 多 Provider / 模型管理（OpenAI 兼容，Base URL、Key、参数、测试、默认模型）
