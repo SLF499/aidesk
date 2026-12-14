@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIDesk · 一站式 AI 智能工作台</title>
+<meta name="description" content="模型管理、ReAct Agent、MCP、提示词、代码工具箱、工具调用日志，一站式浏览器 AI 工作台。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%237c8cff'/%3E%3Ctext x='32' y='44' font-size='36' text-anchor='middle' fill='%2309101c' font-family='Arial' font-weight='bold'%3EA%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="vendor/codemirror/lib/codemirror.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">A</span>
+      <div><strong>AIDesk</strong><span>一站式 AI 工作台</span></div>
+    </div>
+    <nav class="nav" id="nav">
+      <button class="nav-item active" data-view="chat"><span>◈</span>对话</button>
+      <button class="nav-item" data-view="models"><span>◇</span>模型</button>
+      <button class="nav-item" data-view="agent"><span>◎</span>Agent</button>
+      <button class="nav-item" data-view="mcp"><span>⌘</span>MCP</button>
+      <button class="nav-item" data-view="prompts"><span>✎</span>提示词</button>
+      <button class="nav-item" data-view="code"><span>⌘</span>代码</button>
+      <button class="nav-item" data-view="tools"><span>⚒</span>工具</button>
+      <button class="nav-item" data-view="logs"><span>≡</span>日志</button>
+      <button class="nav-item" data-view="settings"><span>⚙</span>设置</button>
+    </nav>
+    <div class="sidebar-foot">
+      <span class="dot" id="healthDot"></span>
+      <span id="healthText">连接中…</span>
+      <small id="modelFoot">未配置模型</small>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="top-title"><h1 id="viewTitle">对话</h1><span id="viewSub">ReAct Agent + 工具调用</span></div>
+      <div class="top-actions">
+        <span class="pill">静态浏览器版</span>
+        <span class="pill" id="topModel">无模型</span>
+        <button class="icon-btn" id="btnRefresh" title="刷新">⟳</button>
+        <button class="icon-btn" id="btnToken" title="API Token">☰</button>
+      </div>
+    </header>
+    <main id="view" class="view"></main>
+  </div>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-bg" data-close></div>
+  <div class="modal-panel" id="modalPanel"></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="vendor/codemirror/lib/codemirror.js"></script>
+<script src="vendor/codemirror/mode/python/python.js"></script>
+<script src="vendor/codemirror/addon/edit/closebrackets.js"></script>
+<script src="vendor/codemirror/addon/edit/matchbrackets.js"></script>
+<script src="vendor/codemirror/addon/selection/active-line.js"></script>
+<script src="pyodide/pyodide.js"></script>
+<script src="static-api.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
+
