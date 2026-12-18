@@ -281,7 +281,85 @@
   function parseCsv(text) {
     return String(text || '').split(/\r?\n/).filter(Boolean).map(line => line.split(','));
   }
+  const WMO = { 0: '晴', 1: '少云', 2: '多云', 3: '阴', 45: '雾', 48: '雾凇', 51: '小毛毛雨', 53: '毛毛雨', 55: '强毛毛雨', 56: '冻毛毛雨', 57: '强冻毛毛雨', 61: '小雨', 63: '中雨', 65: '大雨', 66: '冻雨', 67: '强冻雨', 71: '小雪', 73: '中雪', 75: '大雪', 77: '雪粒', 80: '小阵雨', 81: '中阵雨', 82: '强阵雨', 85: '小阵雪', 86: '大阵雪', 95: '雷阵雨', 96: '雷阵雨伴冰雹', 99: '强雷阵雨伴冰雹' };
+  async function publicJson(url, headers) {
+    const r = await nativeFetch(url, { headers: Object.assign({ Accept: 'application/json' }, headers || {}) });
+    if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + (await r.text()).slice(0, 300));
+    return r.json();
+  }
+  function wmo(code) { return WMO[code] || ('天气代码 ' + code); }
+  async function weatherCall(city, days) {
+    if (!city) throw new Error('city 必填');
+    const geo = await publicJson('https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(city) + '&count=1&language=zh&format=json');
+    const loc = (geo.results || [])[0];
+    if (!loc) throw new Error('找不到城市：' + city);
+    const n = Math.min(7, Math.max(1, Number(days) || 3));
+    const data = await publicJson('https://api.open-meteo.com/v1/forecast?latitude=' + loc.latitude + '&longitude=' + loc.longitude
+      + '&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m'
+      + '&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=' + n + '&timezone=auto');
+    return { loc, data, days: n };
+  }
+  async function githubCall(path) {
+    const r = await nativeFetch('https://api.github.com' + path, { headers: { Accept: 'application/vnd.github+json' } });
+    if (!r.ok) throw new Error('GitHub API ' + r.status + ' ' + (await r.text()).slice(0, 240));
+    return r.json();
+  }
+  function safeCalc(expr) {
+    let s = String(expr || '').replace(/×/g, '*').replace(/÷/g, '/').replace(/\^/g, '**');
+    if (!/^[0-9+\-*/().%\s*]+$/.test(s)) throw new Error('只允许数字和 + - * / ( ) % ** 运算');
+    const v = Function('"use strict";return (' + s + ')')();
+    if (typeof v !== 'number' || !isFinite(v)) throw new Error('结果不是有限数字');
+    return v;
+  }
+  function unitConvert(value, from, to) {
+    const f = String(from || '').toLowerCase(), t = String(to || '').toLowerCase();
+    const v = Number(value);
+    if (!isFinite(v)) throw new Error('value 必须是数字');
+    const temp = { c: 'c', f: 'f', k: 'k', '°c': 'c', '°f': 'f' };
+    if (temp[f] && temp[t]) {
+      let c = temp[f] === 'c' ? v : temp[f] === 'f' ? (v - 32) * 5 / 9 : v - 273.15;
+      return temp[t] === 'c' ? c : temp[t] === 'f' ? c * 9 / 5 + 32 : c + 273.15;
+    }
+    const length = { mm: .001, cm: .01, m: 1, km: 1000, in: .0254, ft: .3048, yd: .9144, mi: 1609.344 };
+    const weight = { mg: .000001, g: .001, kg: 1, t: 1000, oz: .0283495, lb: .453592 };
+    const volume = { ml: .001, l: 1, gal: 3.78541 };
+    for (const table of [length, weight, volume]) {
+      if (table[f] && table[t]) return v * table[f] / table[t];
+    }
+    throw new Error('不支持的换算：' + from + ' → ' + to);
+  }
+  function notesTools() {
+    return [
+      { name: 'note_add', description: '保存一条浏览器本地笔记', parameters: { type: 'object', properties: { title: { type: 'string' }, content: { type: 'string' } }, required: ['title', 'content'] } },
+      { name: 'note_list', description: '列出最近 10 条笔记', parameters: { type: 'object', properties: {} } },
+      { name: 'note_search', description: '按关键词搜索笔记', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } },
+    ];
+  }
   function mcpLocalTools(server) {
+    const preset = (server && server.preset) || 'demo';
+    if (preset === 'weather') return [
+      { name: 'weather_current', description: '查询城市当前天气（Open-Meteo）', parameters: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] } },
+      { name: 'weather_forecast', description: '查询城市未来 1–7 天天气预报', parameters: { type: 'object', properties: { city: { type: 'string' }, days: { type: 'integer' } }, required: ['city'] } },
+    ];
+    if (preset === 'github') return [
+      { name: 'github_search_repos', description: '搜索 GitHub 仓库', parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] } },
+      { name: 'github_search_issues', description: '搜索 GitHub issue/PR', parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] } },
+      { name: 'github_repo_info', description: '获取仓库信息（stars/语言/描述）', parameters: { type: 'object', properties: { owner: { type: 'string' }, repo: { type: 'string' } }, required: ['owner', 'repo'] } },
+    ];
+    if (preset === 'hackernews') return [
+      { name: 'hn_search', description: '搜索 Hacker News 故事', parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] } },
+    ];
+    if (preset === 'math') return [
+      { name: 'calc', description: '计算算术表达式', parameters: { type: 'object', properties: { expression: { type: 'string' } }, required: ['expression'] } },
+      { name: 'unit_convert', description: '单位换算（长度/重量/温度/体积）', parameters: { type: 'object', properties: { value: { type: 'number' }, from: { type: 'string' }, to: { type: 'string' } }, required: ['value', 'from', 'to'] } },
+    ];
+    if (preset === 'unit') return [
+      { name: 'unit_convert', description: '单位换算（长度/重量/温度/体积）', parameters: { type: 'object', properties: { value: { type: 'number' }, from: { type: 'string' }, to: { type: 'string' } }, required: ['value', 'from', 'to'] } },
+    ];
+    if (preset === 'time') return [
+      { name: 'time_in_zone', description: '查询指定 IANA 时区的当前时间，例如 Asia/Shanghai', parameters: { type: 'object', properties: { timezone: { type: 'string' } }, required: ['timezone'] } },
+    ];
+    if (preset === 'notes') return notesTools();
     return [
       { name: 'echo', description: '原样返回输入文本', parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } },
       { name: 'now', description: '返回当前时间', parameters: { type: 'object', properties: {} } },
@@ -296,34 +374,89 @@
     const text = await res.text();
     const ctype = res.headers.get('content-type') || '';
     let data;
-    if (ctype.includes('text/event-stream')) {
-      const line = text.split('\n').find(l => l.startsWith('data:'));
+    if (ctype.includes('text/event-stream') || /^event:/m.test(text)) {
+      const line = text.split(/\r?\n/).find(l => l.startsWith('data:'));
       data = JSON.parse((line || '').slice(5).trim());
     } else data = JSON.parse(text);
     if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
     return data.result || {};
   }
   async function mcpTest(server) {
-    if (server.transport === 'local') return { ok: true, tools: mcpLocalTools(server), server_info: { name: 'browser-demo', version: '1.0.0' } };
+    if (server.transport === 'local') return { ok: true, tools: mcpLocalTools(server), server_info: { name: 'browser-' + ((server.preset) || 'demo'), version: '1.0.0' } };
     if (server.transport === 'http') {
       try { await mcpHttpCall(server, 'initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'AIDesk Web', version: '1.0' } }); } catch (e) { /* some servers skip */ }
       const result = await mcpHttpCall(server, 'tools/list', {});
       return { ok: true, tools: (result.tools || []).map(t => ({ name: t.name, description: t.description || '', parameters: t.inputSchema || { type: 'object', properties: {} } })) };
     }
-    throw new Error('浏览器版不支持 stdio MCP（无法启动本地进程）。请使用 HTTP MCP 或「内置 Demo（浏览器）」。');
+    throw new Error('浏览器版不支持 stdio MCP（无法启动本地进程）。请使用 HTTP MCP 或「内置 MCP（浏览器）」。');
   }
   async function mcpCall(server, name, args) {
+    args = args || {};
     if (server.transport === 'local') {
-      if (name === 'echo') return { ok: true, content: String(args.text || '') };
-      if (name === 'now') return { ok: true, content: new Date().toLocaleString('zh-CN') };
-      if (name === 'add') return { ok: true, content: String(Number(args.a || 0) + Number(args.b || 0)) };
-      if (name === 'reverse') return { ok: true, content: String(args.text || '').split('').reverse().join('') };
-      return { ok: false, error: '未知 Demo 工具' };
+      const preset = server.preset || 'demo';
+      try {
+        if (preset === 'weather') {
+          const w = await weatherCall(args.city, args.days);
+          const d = w.data, cur = d.current || {};
+          if (name === 'weather_forecast') {
+            const days = d.daily || {};
+            const lines = (days.time || []).map((date, i) => `${date}：${wmo((days.weather_code || [])[i])} ${(days.temperature_2m_min || [])[i]}~${(days.temperature_2m_max || [])[i]}°C`);
+            return { ok: true, content: `${w.loc.name} 未来 ${w.days} 天：\n` + lines.join('\n') };
+          }
+          return { ok: true, content: `${w.loc.name}（${w.loc.admin1 || ''}）当前：${cur.temperature_2m}°C（体感 ${cur.apparent_temperature}°C），湿度 ${cur.relative_humidity_2m}%，${wmo(cur.weather_code)}，风速 ${cur.wind_speed_10m} km/h。` };
+        }
+        if (preset === 'github') {
+          if (name === 'github_search_repos') {
+            const d = await githubCall('/search/repositories?q=' + encodeURIComponent(args.query || '') + '&per_page=' + Math.min(10, Number(args.limit) || 5));
+            return { ok: true, content: (d.items || []).map(x => `${x.full_name} ★${x.stargazers_count} · ${x.language || ''}\n${x.description || ''}\n${x.html_url}`).join('\n\n') || '没有结果' };
+          }
+          if (name === 'github_search_issues') {
+            const d = await githubCall('/search/issues?q=' + encodeURIComponent(args.query || '') + '&per_page=' + Math.min(10, Number(args.limit) || 5));
+            return { ok: true, content: (d.items || []).map(x => `#${x.number} ${x.title} · ${x.state}\n${x.html_url}`).join('\n\n') || '没有结果' };
+          }
+          if (name === 'github_repo_info') {
+            const d = await githubCall('/repos/' + encodeURIComponent(args.owner || '') + '/' + encodeURIComponent(args.repo || ''));
+            return { ok: true, content: `${d.full_name} ★${d.stargazers_count} fork ${d.forks_count}\n${d.description || ''}\n语言：${d.language || ''} · 更新：${d.updated_at}\n${d.html_url}` };
+          }
+          return { ok: false, error: '未知 GitHub 工具' };
+        }
+        if (preset === 'hackernews') {
+          const d = await publicJson('https://hn.algolia.com/api/v1/search?query=' + encodeURIComponent(args.query || '') + '&tags=story&hitsPerPage=' + Math.min(10, Number(args.limit) || 5));
+          return { ok: true, content: (d.hits || []).map(h => `${h.title} · ${h.points || 0} 分 · ${h.url || ('https://news.ycombinator.com/item?id=' + h.objectID)}`).join('\n') || '没有结果' };
+        }
+        if (preset === 'math') {
+          if (name === 'unit_convert') return { ok: true, content: `${args.value} ${args.from} = ${unitConvert(args.value, args.from, args.to)} ${args.to}` };
+          return { ok: true, content: `${args.expression} = ${safeCalc(args.expression)}` };
+        }
+        if (preset === 'unit') return { ok: true, content: `${args.value} ${args.from} = ${unitConvert(args.value, args.from, args.to)} ${args.to}` };
+        if (preset === 'time') {
+          const tz = String(args.timezone || 'Asia/Shanghai');
+          const text = new Intl.DateTimeFormat('zh-CN', { timeZone: tz, dateStyle: 'full', timeStyle: 'long' }).format(new Date());
+          return { ok: true, content: `${tz}：${text}` };
+        }
+        if (preset === 'notes') {
+          if (name === 'note_add') {
+            db.memories.push({ id: newId('mem'), kind: 'note', content: `${args.title}：${args.content}`, tags: 'note', created_at: now() });
+            save(); return { ok: true, content: '已保存笔记：' + args.title };
+          }
+          if (name === 'note_list') {
+            return { ok: true, content: db.memories.filter(m => m.kind === 'note').slice(-10).reverse().map(m => m.content).join('\n') || '还没有笔记' };
+          }
+          return { ok: true, content: memorySearch(args.query, 8).filter(m => m.kind === 'note').map(m => m.content).join('\n') || '没有匹配笔记' };
+        }
+        if (name === 'echo') return { ok: true, content: String(args.text || '') };
+        if (name === 'now') return { ok: true, content: new Date().toLocaleString('zh-CN') };
+        if (name === 'add') return { ok: true, content: String(Number(args.a || 0) + Number(args.b || 0)) };
+        if (name === 'reverse') return { ok: true, content: String(args.text || '').split('').reverse().join('') };
+        return { ok: false, error: '未知内置 MCP 工具' };
+      } catch (e) { return { ok: false, error: e.message || String(e) }; }
     }
     if (server.transport === 'http') {
-      const result = await mcpHttpCall(server, 'tools/call', { name, arguments: args || {} });
-      const texts = (result.content || []).filter(c => c.type === 'text').map(c => c.text || '');
-      return { ok: true, content: texts.join('\n') || JSON.stringify(result) };
+      try {
+        const result = await mcpHttpCall(server, 'tools/call', { name, arguments: args });
+        const texts = (result.content || []).filter(c => c.type === 'text').map(c => c.text || '');
+        return { ok: true, content: texts.join('\n') || JSON.stringify(result) };
+      } catch (e) { return { ok: false, error: e.message || String(e) }; }
     }
     return { ok: false, error: '浏览器版不支持 stdio MCP' };
   }
@@ -358,6 +491,28 @@
     { name: 'web_browse', description: '网页自动化（浏览器静态版不可用，请改用 HTTP MCP 或后端版 Playwright）。', category: 'web', parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
       handler: async () => ({ ok: false, error: '浏览器静态版不能运行 Playwright；可使用 HTTP MCP 工具，或运行 Flask 后端版。' }) },
   ];
+
+  const BUILTIN_MCP_PRESETS = [
+    ['weather', '天气（Open-Meteo）'],
+    ['github', 'GitHub 搜索'],
+    ['hackernews', 'Hacker News'],
+    ['math', '计算器 / 单位换算'],
+    ['notes', '浏览器笔记'],
+    ['demo', '内置 Demo'],
+  ];
+  function seedBuiltins() {
+    if (db.builtinSeeded) return;
+    BUILTIN_MCP_PRESETS.forEach(([preset, name]) => {
+      if (db.mcp_servers.some(s => s.builtin_preset === preset)) return;
+      db.mcp_servers.push({
+        id: newId('mcp'), name, transport: 'local', preset, builtin_preset: preset,
+        command: '', args: [], env: {}, url: '', headers: {}, enabled: true,
+        status: 'connected', tools: mcpLocalTools({ preset }), created_at: now(), updated_at: now(),
+      });
+    });
+    db.builtinSeeded = true;
+    save();
+  }
 
   async function executeTool(name, args, ctx) {
     if (name.startsWith('mcp__')) {
@@ -649,14 +804,15 @@
         if (method === 'POST' && !id) {
           if (!payload.name) return err('name 必填');
           const transport = String(payload.transport || 'stdio').toLowerCase();
-          const s = { id: newId('mcp'), name: String(payload.name), transport, command: String(payload.command || ''),
+          const s = { id: newId('mcp'), name: String(payload.name), transport, preset: String(payload.preset || 'demo'),
+            command: String(payload.command || ''),
             args: payload.args || [], env: payload.env || {}, url: String(payload.url || ''), headers: payload.headers || {},
             enabled: payload.enabled !== false, status: 'unknown', tools: [], created_at: now(), updated_at: now() };
           db.mcp_servers.push(s); save(); return jsonResponse({ ok: true, id: s.id });
         }
         const s = find('mcp_servers', id);
         if (!s) return err('MCP 服务不存在', 404);
-        if (method === 'PUT') { Object.assign(s, { name: payload.name ?? s.name, transport: payload.transport ?? s.transport, command: payload.command ?? s.command, args: payload.args ?? s.args, env: payload.env ?? s.env, url: payload.url ?? s.url, headers: payload.headers ?? s.headers, enabled: payload.enabled ?? s.enabled, updated_at: now() }); save(); return jsonResponse({ ok: true }); }
+        if (method === 'PUT') { Object.assign(s, { name: payload.name ?? s.name, transport: payload.transport ?? s.transport, preset: payload.preset ?? s.preset, command: payload.command ?? s.command, args: payload.args ?? s.args, env: payload.env ?? s.env, url: payload.url ?? s.url, headers: payload.headers ?? s.headers, enabled: payload.enabled ?? s.enabled, updated_at: now() }); save(); return jsonResponse({ ok: true }); }
         if (method === 'DELETE') { db.mcp_servers = db.mcp_servers.filter(x => x.id !== id); save(); return jsonResponse({ ok: true }); }
         if (method === 'POST' && seg[3] === 'test') {
           try { const r = await mcpTest(s); s.status = 'connected'; s.tools = r.tools || []; s.updated_at = now(); save(); return jsonResponse({ ok: true, tools: s.tools, server_info: r.server_info || {} }); }
@@ -786,6 +942,7 @@
   };
 
   db = load();
+  seedBuiltins();
   save();
   window.__AIDESK_STATIC__ = true;
 })();

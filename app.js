@@ -526,9 +526,23 @@ async function renderMcp(root) {
       <button class="btn primary" id="toggleMcp">+ 添加 MCP 服务</button></div>
     <div class="card mcp-form" id="mcpForm">
       <h3>新增 MCP 服务</h3>
+      <div class="row" style="margin-bottom:6px">
+        <button class="btn sm" type="button" id="mcDeepwiki">DeepWiki 远程示例</button>
+        <span class="small muted">DeepWiki 是公开的远程 MCP（HTTP，CORS 可访问），填好后点保存→测试/发现。</span>
+      </div>
       <div class="form-grid">
         <div><label class="label">名称</label><input class="input" id="mcName" placeholder="demo"></div>
-        <div><label class="label">Transport</label><select class="select" id="mcTransport"><option value="stdio">stdio</option><option value="http">http</option><option value="local">内置 Demo（浏览器）</option></select></div>
+        <div><label class="label">Transport</label><select class="select" id="mcTransport"><option value="stdio">stdio</option><option value="http">http</option><option value="local">内置 MCP（浏览器）</option></select></div>
+        <div><label class="label">内置 Preset（local）</label><select class="select" id="mcPreset">
+          <option value="demo">Demo（echo/now/add/reverse）</option>
+          <option value="weather">天气（Open-Meteo）</option>
+          <option value="github">GitHub 搜索</option>
+          <option value="hackernews">Hacker News</option>
+          <option value="math">计算器 / 单位换算</option>
+          <option value="unit">单位换算</option>
+          <option value="time">时区时间</option>
+          <option value="notes">浏览器笔记</option>
+        </select></div>
         <div><label class="label">Command（stdio）</label><input class="input" id="mcCommand" placeholder="python"></div>
         <div><label class="label">Args（JSON 数组）</label><input class="input" id="mcArgs" value='["mcp_servers/demo_server.py"]'></div>
         <div class="full"><label class="label">URL（http）</label><input class="input" id="mcUrl" placeholder="http://127.0.0.1:9000/mcp"></div>
@@ -540,15 +554,20 @@ async function renderMcp(root) {
     <div id="mcpList"></div>
     <div class="card" style="margin-top:12px"><h3>已发现工具</h3><div class="mcp-tools">${tools.length ? tools.map(t => `<span class="tag">${esc(t.server_name)} / ${esc(t.name)}</span>`).join('') : '<span class="small muted">还没有发现工具；先测试连接。</span>'}</div></div>`;
   $('#toggleMcp').addEventListener('click', () => $('#mcpForm').classList.toggle('open'));
+  $('#mcDeepwiki').addEventListener('click', () => {
+    $('#mcName').value = 'DeepWiki（远程）';
+    $('#mcTransport').value = 'http';
+    $('#mcUrl').value = 'https://mcp.deepwiki.com/mcp';
+  });
   $('#addMcp').addEventListener('click', async () => {
     let args = [], headers = {}, env = {};
     try { args = JSON.parse($('#mcArgs').value || '[]'); headers = JSON.parse($('#mcHeaders').value || '{}'); env = JSON.parse($('#mcEnv').value || '{}'); } catch { toast('JSON 字段格式不对', true); return; }
     try {
-      await api('/mcp/servers', { method: 'POST', body: JSON.stringify({ name: $('#mcName').value, transport: $('#mcTransport').value, command: $('#mcCommand').value, args, env, url: $('#mcUrl').value, headers }) });
+      await api('/mcp/servers', { method: 'POST', body: JSON.stringify({ name: $('#mcName').value, transport: $('#mcTransport').value, preset: $('#mcPreset').value, command: $('#mcCommand').value, args, env, url: $('#mcUrl').value, headers }) });
       toast('MCP 服务已保存'); renderMcp(root);
     } catch (e) { toast(e.message, true); }
   });
-  $('#mcpList').innerHTML = state.mcp.length ? state.mcp.map(s => `<div class="card mcp-server"><div class="provider-head"><div><h3>${esc(s.name)} <span class="tag ${s.status === 'connected' ? 'ok' : s.status === 'error' ? 'err' : ''}">${esc(s.status)}</span></h3><p>${s.transport === 'local' ? '浏览器内置 Demo（无需进程）' : esc(s.transport) + ' · ' + esc(s.command || s.url) + ' ' + esc((s.args || []).join(' '))}</p></div>
+  $('#mcpList').innerHTML = state.mcp.length ? state.mcp.map(s => `<div class="card mcp-server"><div class="provider-head"><div><h3>${esc(s.name)} <span class="tag ${s.status === 'connected' ? 'ok' : s.status === 'error' ? 'err' : ''}">${esc(s.status)}</span></h3><p>${s.transport === 'local' ? '浏览器内置 · ' + esc(s.preset || 'demo') : s.transport === 'http' ? 'HTTP · ' + esc(s.url) : 'stdio · ' + esc(s.command) + ' ' + esc((s.args || []).join(' '))}</p></div>
     <div class="row"><button class="btn sm" data-test="${s.id}">测试 / 发现</button><button class="btn sm danger" data-del="${s.id}">删除</button></div></div>
     <div class="mcp-tools">${(s.tools || []).map(t => `<span class="tag">${esc(t.name)}</span>`).join('') || '<span class="small muted">未发现工具</span>'}</div></div>`).join('') : '<div class="empty"><b>还没有 MCP 服务</b>添加 demo：command=python，args=["mcp_servers/demo_server.py"]</div>';
   $$('[data-test]').forEach(b => b.addEventListener('click', async () => {
