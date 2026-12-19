@@ -514,6 +514,21 @@
     save();
   }
 
+  function seedWorkspace() {
+    if (db.workspaceSeeded) return;
+    if (!('main.py' in db.files)) {
+      db.files['main.py'] = `def main():
+    print("Hello, AIDesk!")
+
+
+if __name__ == "__main__":
+    main()
+`;
+    }
+    db.workspaceSeeded = true;
+    save();
+  }
+
   async function executeTool(name, args, ctx) {
     if (name.startsWith('mcp__')) {
       const parts = name.split('__');
@@ -851,6 +866,55 @@
       }
       return err('未知 MCP 路径', 404);
     }
+    if (head === 'files') {
+      if (method === 'GET' && !query.get('path')) {
+        return jsonResponse({ ok: true, files: Object.keys(db.files).sort().map(path => ({ path, size: String(db.files[path] || '').length })) });
+      }
+      try {
+        if (method === 'GET') {
+          const path = virtualPath(query.get('path'));
+          if (!(path in db.files)) return err('文件不存在', 404);
+          return jsonResponse({ ok: true, path, content: db.files[path] });
+        }
+        if (method === 'POST') {
+          const path = virtualPath(payload.path);
+          if (path === '.') return err('文件路径不能为空');
+          db.files[path] = String(payload.content == null ? '' : payload.content);
+          save();
+          return jsonResponse({ ok: true, path, size: db.files[path].length });
+        }
+        if (method === 'DELETE') {
+          const path = virtualPath(query.get('path') || payload.path);
+          if (!(path in db.files)) return err('文件不存在', 404);
+          delete db.files[path];
+          save();
+          return jsonResponse({ ok: true });
+        }
+      } catch (e) { return err(e.message, 400); }
+      return err('未知文件操作', 404);
+    }
+    if (head === 'ide' && seg[1] === 'assist') {
+      if (method !== 'POST') return err('只支持 POST');
+      const model = currentModel();
+      if (!model) return err('还没有可用模型，请先到「模型」配置 Provider 与模型。');
+      const filename = String(payload.filename || 'main.py');
+      const code = String(payload.code || '');
+      const instruction = String(payload.instruction || '').trim();
+      if (!instruction) return err('请输入要 AI 做什么');
+      const history = (Array.isArray(payload.history) ? payload.history : []).slice(-8)
+        .filter(m => m && (m.role === 'user' || m.role === 'assistant') && m.content)
+        .map(m => ({ role: m.role, content: String(m.content).slice(0, 4000) }));
+      const system = '你是 AIDesk 的编程结对助手，正在浏览器代码工作区里帮用户写代码。\n'
+        + '1. 需要给出完整代码时，把代码放在 ```python 代码块中；不要只给片段，除非用户只要求修改一处。\n'
+        + '2. 先给简短结论或思路，再给代码；解释改动原因。\n'
+        + '3. 不要编造运行结果；需要验证时说明让用户在下方运行。\n'
+        + '4. 保持用户原有代码的行为，除非任务本身要求改变。';
+      const prompt = '当前文件：' + filename + '\n```python\n' + code.slice(0, 20000) + '\n```\n\n任务：' + instruction;
+      try {
+        const r = await llmComplete(model, [{ role: 'system', content: system }].concat(history).concat([{ role: 'user', content: prompt }]), null, 0.2, 3600);
+        return jsonResponse({ ok: true, text: r.content || '', model: model.model_id });
+      } catch (e) { return jsonResponse({ ok: false, error: e.message }, 400); }
+    }
     if (head === 'tools') {
       if (method === 'GET') return jsonResponse({ ok: true, tools: toolCatalog() });
       if (method === 'POST' && seg[1] === 'invoke') {
@@ -984,6 +1048,7 @@
 
   db = load();
   seedBuiltins();
+  seedWorkspace();
   save();
   window.__AIDESK_STATIC__ = true;
 })();
