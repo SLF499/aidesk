@@ -682,6 +682,32 @@
         db.providers = db.providers.filter(x => String(x.id) !== String(id));
         db.models = db.models.filter(x => String(x.provider_id) !== String(id)); save(); return jsonResponse({ ok: true });
       }
+      if (method === 'GET' && seg[2] === 'models') {
+        try {
+          const base = p.base_url.replace(/\/+$/, '');
+          const headers = { Accept: 'application/json' };
+          if (p.api_key) headers.Authorization = 'Bearer ' + p.api_key;
+          const candidates = [base + '/models'];
+          if (!/\/v1$/i.test(base)) candidates.push(base + '/v1/models');
+          let data = null, used = '', errors = [];
+          for (const url of candidates) {
+            try {
+              const r = await nativeFetch(url, { headers });
+              if (!r.ok) { errors.push(url + ' → HTTP ' + r.status); continue; }
+              const j = await r.json();
+              if (Array.isArray(j.data) || Array.isArray(j.models)) { data = j; used = url; break; }
+              errors.push(url + ' → 返回不是模型列表');
+            } catch (e) { errors.push(url + ' → ' + e.message); }
+          }
+          if (!data) return jsonResponse({ ok: false, error: '拉取模型失败：' + errors.join('；') }, 400);
+          const raw = Array.isArray(data.data) ? data.data : (data.models || []);
+          const seen = new Set();
+          const models = raw.map(x => ({ id: String(x.id || x.name || ''), name: String(x.name || x.id || ''),
+            owned_by: String(x.owned_by || ''), context_window: x.context_window || null }))
+            .filter(x => x.id && !seen.has(x.id) && seen.add(x.id));
+          return jsonResponse({ ok: true, models, source: used });
+        } catch (e) { return jsonResponse({ ok: false, error: e.message }, 400); }
+      }
       if (method === 'POST' && seg[2] === 'test') {
         const model = payload.model || (db.models.find(m => String(m.provider_id) === String(id)) || {}).model_id;
         if (!model) return err('请先添加这个 Provider 的模型');
@@ -875,6 +901,21 @@
       return err('未知日志操作', 404);
     }
     if (head === 'settings') {
+      if (method === 'GET' && seg[1] === 'export') {
+        return jsonResponse({ ok: true, app: 'AIDesk Web', exported_at: now(), providers: db.providers, models: db.models, settings: db.settings });
+      }
+      if (method === 'POST' && seg[1] === 'import') {
+        if (!Array.isArray(payload.providers) || !Array.isArray(payload.models)) return err('配置格式不对：缺少 providers/models');
+        db.providers = payload.providers.filter(p => p && p.id && p.name && p.base_url).map(p => Object.assign({}, p, { api_key: String(p.api_key || '') }));
+        const providerIds = new Set(db.providers.map(p => String(p.id)));
+        db.models = payload.models.filter(m => m && m.id && m.model_id && providerIds.has(String(m.provider_id))).map(m => Object.assign({}, m));
+        if (payload.settings && typeof payload.settings === 'object') {
+          const allowed = ['agent.max_steps', 'agent.window', 'agent.temperature', 'security.rate_limit', 'ui.theme', 'auto_memory'];
+          allowed.forEach(k => { if (payload.settings[k] != null) db.settings[k] = String(payload.settings[k]); });
+        }
+        save();
+        return jsonResponse({ ok: true, providers: db.providers.length, models: db.models.length });
+      }
       if (method === 'GET') return jsonResponse({ ok: true, settings: Object.assign({}, db.settings, {
         'security.token_enabled': false, workspace: '浏览器本地（localStorage）', code_run_enabled: true, max_body: 2 * 1024 * 1024 }) });
       if (method === 'PUT') {

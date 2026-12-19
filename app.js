@@ -382,7 +382,7 @@ function handleEvent(ev, ai, status) {
 function renderModels(root) {
   const noProvider = !state.providers.length;
   root.innerHTML = `
-    <div class="page-head"><div><h2>模型管理</h2><p>兼容 OpenAI API 格式；密钥加密保存在本机。支持多家 Provider 与快速切换。</p></div>
+    <div class="page-head"><div><h2>模型管理</h2><p>兼容 OpenAI API 格式；Key 保存在当前浏览器，下次不用重填（无痕/清站点数据除外）。支持多家 Provider 与快速切换。</p></div>
       <button class="btn primary" id="toggleProvider">+ 添加 Provider</button></div>
     <div class="card mcp-form" id="providerForm">
       <h3>新增 Provider</h3>
@@ -401,7 +401,11 @@ function renderModels(root) {
     </div>
     <div id="providersBox"></div>
     <div class="card" style="margin-top:12px" id="addModelCard">
-      <h3>添加模型</h3><p>同一个 Provider 可以添加多个模型；默认模型用于新会话。</p>
+      <h3>添加模型</h3><p>同一个 Provider 可以添加多个模型；默认模型用于新会话。先拉取模型列表，也可以手动填。</p>
+      <div class="row" style="margin-bottom:8px">
+        <select class="select" id="mPick" style="flex:1"><option value="">从 Provider 拉取模型并选择…</option></select>
+        <button class="btn sm" type="button" id="fetchModels">拉取模型</button>
+      </div>
       <div class="form-grid">
         <div><label class="label">Provider</label><select class="select" id="mProvider"></select></div>
         <div><label class="label">模型 ID</label><input class="input" id="mId" placeholder="deepseek-v4-flash"></div>
@@ -440,6 +444,45 @@ function renderModels(root) {
     } catch (e) { err.textContent = e.message; toast(e.message, true); }
   });
   fillSelect($('#mProvider'), state.providers.map(p => ({ value: p.id, label: p.name + ' · ' + p.base_url })));
+  state.modelPickCache = state.modelPickCache || {};
+  const loadProviderModels = async (silent = false) => {
+    const pid = $('#mProvider').value;
+    const pick = $('#mPick');
+    const btn = $('#fetchModels');
+    if (!pid || !pick) return;
+    btn.disabled = true;
+    btn.textContent = '拉取中…';
+    if (!state.modelPickCache[pid]) pick.innerHTML = '<option value="">拉取中…</option>';
+    try {
+      let models = state.modelPickCache[pid];
+      if (!models) {
+        const d = await api('/providers/' + pid + '/models');
+        models = d.models || [];
+        state.modelPickCache[pid] = models;
+      }
+      pick.innerHTML = '<option value="">选择模型（' + models.length + '）…</option>' + models.map(m =>
+        `<option value="${esc(m.id)}" data-name="${esc(m.name || '')}">${esc(m.id)}${m.name && m.name !== m.id ? ' · ' + esc(m.name) : ''}</option>`).join('');
+      if (!silent) toast(models.length ? ('已拉取 ' + models.length + ' 个模型') : 'Provider 没有返回模型');
+    } catch (e) {
+      pick.innerHTML = '<option value="">拉取失败，可手动输入模型 ID</option>';
+      if (!silent) toast('拉取失败：' + e.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '拉取模型';
+    }
+  };
+  $('#fetchModels').addEventListener('click', () => loadProviderModels(false));
+  $('#mProvider').addEventListener('change', () => loadProviderModels(true));
+  $('#mPick').addEventListener('change', () => {
+    const id = $('#mPick').value;
+    if (!id) return;
+    const opt = $('#mPick').selectedOptions[0];
+    $('#mId').value = id;
+    $('#mLabel').value = (opt && opt.dataset.name) || id;
+    $('#mId').focus();
+  });
+  const currentProvider = state.providers.find(p => String(p.id) === String($('#mProvider').value));
+  if (currentProvider && (state.modelPickCache[$('#mProvider').value] || currentProvider.has_key)) loadProviderModels(true);
   $('#addModel').addEventListener('click', async () => {
     let params = {};
     try { params = JSON.parse($('#mParams').value || '{}'); } catch { toast('参数不是合法 JSON', true); return; }
@@ -455,7 +498,7 @@ function renderModels(root) {
   box.innerHTML = state.providers.map(p => {
     const models = state.models.filter(m => m.provider_id === p.id);
     return `<div class="card provider"><div class="provider-head"><div><h3>${esc(p.name)} ${p.has_key ? '<span class="tag ok">Key 已保存</span>' : '<span class="tag err">缺 Key</span>'}</h3><p>${esc(p.base_url)} · ${esc(p.api_key_masked || '')}</p></div>
-      <div class="row"><button class="btn sm" data-testp="${p.id}">测试连接</button><button class="btn sm danger" data-delp="${p.id}">删除</button></div></div>
+      <div class="row"><button class="btn sm" data-testp="${p.id}">测试连接</button><button class="btn sm" data-editkey="${p.id}">更新 Key</button><button class="btn sm danger" data-delp="${p.id}">删除</button></div></div>
       ${models.map(m => `<div class="model-row"><div class="grow"><span class="name">${esc(m.model_id)}</span> ${m.is_default ? '<span class="tag ok">默认</span>' : ''}<br><span class="small muted">${esc(m.label)} · ${esc(JSON.stringify(m.params || {}))}</span></div>
         <button class="btn sm" data-testm="${m.id}">测试</button><button class="btn sm" data-defaultm="${m.id}">设默认</button><button class="btn sm danger" data-delm="${m.id}">删除</button></div>`).join('') || '<div class="small muted" style="padding:8px 0">还没有模型</div>'}
       </div>`;
@@ -465,6 +508,22 @@ function renderModels(root) {
   }));
   $$('[data-testm]', box).forEach(b => b.addEventListener('click', async () => {
     try { const d = await api('/models/' + b.dataset.testm + '/test', { method: 'POST', body: '{}' }); toast(d.ok ? '连接成功 · ' + d.latency_ms + 'ms' : '失败', !d.ok); } catch (e) { toast(e.message, true); }
+  }));
+  $$('[data-editkey]', box).forEach(b => b.addEventListener('click', () => {
+    const p = state.providers.find(x => String(x.id) === String(b.dataset.editkey));
+    if (!p) return;
+    openModal(`<div class="modal-head"><h2>更新 API Key</h2><button class="modal-close" data-close>×</button></div>
+      <p class="small muted">${esc(p.name)} · ${esc(p.base_url)}。当前：${esc(p.api_key_masked || '未保存')}。Key 只保存在当前浏览器。</p>
+      <input class="input" id="editPKey" type="password" placeholder="输入新的 API Key">
+      <div class="row" style="margin-top:10px"><button class="btn primary" id="saveEditKey">保存新 Key</button></div>`);
+    $('#saveEditKey').addEventListener('click', async () => {
+      const key = $('#editPKey').value.trim();
+      if (!key) { toast('请输入新的 API Key', true); return; }
+      try {
+        await api('/providers/' + p.id, { method: 'PUT', body: JSON.stringify({ api_key: key }) });
+        closeModal(); await loadCore(); renderModels(root); toast('API Key 已更新');
+      } catch (e) { toast(e.message, true); }
+    });
   }));
   $$('[data-defaultm]', box).forEach(b => b.addEventListener('click', async () => {
     await api('/models/' + b.dataset.defaultm, { method: 'PUT', body: JSON.stringify({ is_default: true }) }); await loadCore(); renderModels(root);
@@ -844,16 +903,50 @@ async function renderSettings(root) {
         <div class="row" style="margin-top:10px"><button class="btn danger" id="clearSessions">清空会话/运行记录</button></div>
       </div>
     </div>
+    <div class="settings-card" style="margin-top:10px"><h3>配置备份</h3>
+      <p>静态版的数据只存在当前浏览器。换浏览器、清站点数据或换设备前，可以先导出；导出文件包含 API Key，请不要分享。</p>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="exportCfg" type="button">导出配置</button>
+        <button class="btn" id="importCfgBtn" type="button">导入配置</button>
+        <input type="file" id="importCfg" accept=".json,application/json" hidden>
+      </div>
+    </div>
     <div class="settings-card" style="margin-top:10px"><h3>安全边界</h3>
-      <p>· API Key 使用本机密钥加密保存，接口只返回掩码。</p>
-      <p>· 文件工具只能访问 <code>data/workspace</code>；代码运行是受限子进程，不是容器隔离，不要运行不可信代码。</p>
-      <p>· MCP stdio 会执行管理员配置的命令；只添加你信任的 Server。</p>
-      <p>· 频率限制：${esc(s['security.rate_limit'] || '')} 请求/分钟/IP；请求体上限 ${s.max_body} bytes。</p>
+      <p>· API Key 保存在当前浏览器的 localStorage；静态版没有后端，不会上传到本服务。</p>
+      <p>· 文件工具只能访问浏览器虚拟工作区；代码运行发生在 Pyodide 中，不是容器隔离，不要运行不可信代码。</p>
+      <p>· MCP 内置 Demo 在浏览器运行；HTTP MCP 与外部 API 请求由浏览器直接发出。</p>
+      <p>· 浏览器版没有服务端 Token 鉴权；如需要服务端限流/隔离，请使用 Flask 完整版。</p>
     </div>`;
   $('#saveToken').addEventListener('click', () => { localStorage.setItem('aidesk.token', $('#setToken').value.trim()); toast('Token 已保存'); });
   $('#clearSessions').addEventListener('click', async () => {
     if (!confirm('清空所有会话、运行记录和工具调用？长期记忆保留。')) return;
     await api('/settings/clear-sessions', { method: 'POST', body: '{}' }); await loadCore(); state.session = null; state.messages = []; setView('chat'); toast('已清空');
+  });
+  $('#exportCfg').addEventListener('click', async () => {
+    try {
+      const r = await fetch('/api/settings/export');
+      if (!r.ok) throw new Error(await r.text());
+      const blob = await r.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'aidesk-config.json';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      toast('配置已导出（含 API Key，请妥善保存）');
+    } catch (e) { toast('导出失败：' + e.message, true); }
+  });
+  $('#importCfgBtn').addEventListener('click', () => $('#importCfg').click());
+  $('#importCfg').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const cfg = JSON.parse(await file.text());
+      await api('/settings/import', { method: 'POST', body: JSON.stringify(cfg) });
+      state.modelPickCache = {};
+      await loadCore();
+      renderSettings(root);
+      toast('配置已导入，模型和 Key 已恢复');
+    } catch (err) { toast('导入失败：' + err.message, true); }
   });
 }
 

@@ -9,7 +9,7 @@
 
 ## 这个版本能做什么
 
-- 多 Provider / 模型管理（OpenAI 兼容，Base URL、Key、参数、测试、默认模型）
+- 多 Provider / 模型管理（OpenAI 兼容，Base URL、Key、参数、测试、默认模型；**自动拉取 `/models` 列表下拉选择**，也可手动输入）
 - ReAct Agent：流式对话、工具调用、最大步数、滑动窗口、自动摘要、长期记忆、会话保存
 - MCP：**内置 6 个浏览器 MCP**（天气 / GitHub / Hacker News / 计算器 / 笔记 / Demo）、**HTTP 远程 MCP**（一键 DeepWiki）、自动发现工具并注册给 Agent
 - 提示词 / 角色：CRUD、`{{变量}}` 渲染、版本历史
@@ -56,10 +56,32 @@ Agent 会把这些都作为 `mcp__<id>__<tool>` 动态工具；也可以在「�
 
 1. 打开 <https://slf499.github.io/aidesk/>
 2. 「模型」→ 填 DeepSeek Key → 保存 Provider
-3. 添加模型：`deepseek-v4-flash`，参数 `{"thinking":"off"}`，设为默认
-4. 「对话」新建会话，发消息；Agent 会流式输出并调用工具
-5. 想试 MCP：`MCP` → 添加服务 → Transport 选「内置 Demo（浏览器）」→ 测试/发现 → 对话里说“用 add 工具计算 2+3”
-6. 想试代码：`代码` → 分析 / 运行（首次会加载 Pyodide，约 10 秒）
+3. 页面会自动调用 `GET {Base URL}/models` 拉取模型；在下拉里选一个（例如 DeepSeek 返回的 `deepseek-flash` / `deepseek-v4-pro`），不用手打。拉取失败时仍可手动输入模型 ID
+4. 选好模型后点「添加模型」；默认模型用于新会话
+5. 「对话」新建会话，发消息；Agent 会流式输出并调用工具
+6. 想试 MCP：`MCP` → 添加服务 → Transport 选「内置 MCP（浏览器）」→ 选 Preset → 测试/发现
+7. 想试代码：`代码` → 分析 / 运行（首次会加载 Pyodide，约 10 秒）
+
+## 常见问题
+
+**为什么 API Key 每次都要重填？**
+
+静态版没有后端，Key 只能存在当前浏览器。正常刷新、关闭标签页再打开，Key 和模型都在；以下情况会丢：
+
+- 无痕/隐私窗口，或浏览器退出时自动清理站点数据；
+- 换了浏览器、换了设备，或用了 https / http 不同地址；
+- 手动点了清除站点数据；
+- 某些 App 的内置浏览器每次打开都是新的临时环境。
+
+解决办法：用同一个普通浏览器打开；在设置里「导出配置」，换环境时「导入配置」即可恢复 Provider、模型和 Key。需要跨设备永久保存，请用本地 Flask 版（SQLite）或接一个自己的后端。
+
+**模型可以不手打吗？**
+
+可以。在模型页点「拉取模型」，或保存 Provider 后它会自动请求 `GET {Base URL}/models`，把返回的模型放进下拉框；选一个后模型 ID 和显示名称会自动填入。少数服务不提供 `/models`，仍可手动输入。
+
+**Key 安全吗？**
+
+静态版 Key 存在当前浏览器 localStorage，不会上传到 GitHub Pages；但它不是服务端加密。请勿在公共电脑使用；导出的配置文件也包含 Key。
 
 ## 开发
 
