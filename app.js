@@ -83,9 +83,9 @@ function closeModal() { $('#modal').hidden = true; $('#modalPanel').innerHTML = 
 function setView(view) {
   state.view = view;
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === view));
-  const titles = { chat: '对话', models: '模型', agent: 'Agent', mcp: 'MCP', prompts: '提示词', code: '代码工具箱', tools: '工具', logs: '日志', settings: '设置' };
+  const titles = { chat: '对话', models: '模型', agent: 'Agent', mcp: 'MCP', prompts: '提示词', code: '代码检查', workspace: '代码工作区', tools: '工具', logs: '日志', settings: '设置' };
   $('#viewTitle').textContent = titles[view] || view;
-  const subs = { chat: 'ReAct Agent + 工具调用', models: '多厂商统一接入', agent: '记忆、窗口与运行参数', mcp: 'Client / Server 与工具发现', prompts: '角色库 / 模板 / 版本', code: '静态分析、格式化、沙箱运行', tools: '内置工具与 MCP 工具', logs: '运行记录与工具轨迹', settings: '安全、数据与连接' };
+  const subs = { chat: 'ReAct Agent + 工具调用', models: '多厂商统一接入', agent: '记忆、窗口与运行参数', mcp: 'Client / Server 与工具发现', prompts: '角色库 / 模板 / 版本', code: '静态分析、格式化、沙箱运行', workspace: '多文件编辑 · 运行 · AI 结对编程', tools: '内置工具与 MCP 工具', logs: '运行记录与工具轨迹', settings: '安全、数据与连接' };
   $('#viewSub').textContent = subs[view] || '';
   renderView();
 }
@@ -125,6 +125,7 @@ function renderView() {
   else if (state.view === 'mcp') renderMcp(view);
   else if (state.view === 'prompts') renderPrompts(view);
   else if (state.view === 'code') renderCode(view);
+  else if (state.view === 'workspace') renderIDE(view);
   else if (state.view === 'tools') renderTools(view);
   else if (state.view === 'logs') renderLogs(view);
   else if (state.view === 'settings') renderSettings(view);
@@ -712,6 +713,312 @@ function editRole(role) {
 }
 
 /* ------------------------------------------------------------------ code */
+/* ------------------------------------------------------------ workspace */
+async function renderIDE(root) {
+  const ide = state.ide = state.ide || {
+    files: [], open: [], active: null, drafts: {}, chat: [], dirty: {}, cm: null, timer: null, busy: false, output: '',
+  };
+  if (!ide.chat) ide.chat = [];
+  if (!ide.drafts) ide.drafts = {};
+  if (!ide.open) ide.open = [];
+  if (!ide.dirty) ide.dirty = {};
+  ide.cm = null;
+  let fileList = [];
+  try {
+    fileList = (await api('/files')).files || [];
+  } catch (e) {
+    root.innerHTML = `<div class="empty"><b>加载工作区失败</b>${esc(e.message)}</div>`;
+    return;
+  }
+  ide.files = fileList.map(f => f.path);
+  if (ide.active && !ide.files.includes(ide.active)) ide.active = null;
+  ide.open = ide.open.filter(p => ide.files.includes(p));
+  if (!ide.active) {
+    const start = ide.files.includes('main.py') ? 'main.py' : ide.files[0];
+    if (start) { ide.active = start; if (!ide.open.includes(start)) ide.open.push(start); }
+  }
+  if (ide.active && !(ide.active in ide.drafts)) {
+    try { ide.drafts[ide.active] = (await api('/files?path=' + encodeURIComponent(ide.active))).content; }
+    catch (e) { toast('读取文件失败：' + e.message, true); ide.active = null; }
+  }
+  const model = state.models.find(m => m.is_default) || state.models[0];
+
+  root.innerHTML = `<div class="page-head"><div><h2>代码工作区</h2><p>独立的多文件编程区：文件树、编辑器、运行终端和 AI 结对助手。文件保存在浏览器虚拟工作区，和「工具」里的文件互通。</p></div>
+    <div class="row">
+      <button class="btn" id="ideNewFile" type="button">+ 新建文件</button>
+      <button class="btn" id="ideImportBtn" type="button">导入文件</button>
+      <input type="file" id="ideImportFile" accept=".py,.txt,.md,.json,.js,.html,.css,.csv" hidden>
+      <button class="btn" id="ideRefresh" type="button">刷新</button>
+    </div></div>
+    <div class="ide-shell">
+      <aside class="ide-side">
+        <div class="ide-head"><b>文件</b><span class="small muted" id="ideFileCount">${ide.files.length} 个</span></div>
+        <div class="ide-files" id="ideFiles"></div>
+        <div class="ide-side-foot"><button class="btn sm danger" id="ideDeleteFile" type="button">删除当前文件</button></div>
+      </aside>
+      <section class="ide-main">
+        <div class="ide-toolbar">
+          <div class="ide-tabs" id="ideTabs"></div>
+          <div class="row">
+            <span class="small muted" id="ideSaved">自动保存</span>
+            <button class="btn sm" id="ideSave" type="button">保存</button>
+            <button class="btn sm primary" id="ideRun" type="button">运行</button>
+            <button class="btn sm" id="ideDownload" type="button">下载</button>
+          </div>
+        </div>
+        <div class="ide-editor" id="ideEditor"></div>
+        <div class="ide-console">
+          <div class="ide-console-head"><span>终端输出</span><button class="btn sm" id="ideClearConsole" type="button">清空</button></div>
+          <pre id="ideOutput">${esc(ide.output || '点击「运行」执行当前 Python 文件；首次运行会加载 Pyodide。')}</pre>
+        </div>
+      </section>
+      <aside class="ide-ai">
+        <div class="ide-head"><b>AI 编程助手</b><span class="pill">${model ? esc(model.label) : '无模型'}</span></div>
+        <div class="ide-ai-body" id="ideChat"></div>
+        <div class="ide-ai-input">
+          <div class="ide-actions">
+            <button class="btn sm" type="button" data-ide-action="explain">解释</button>
+            <button class="btn sm" type="button" data-ide-action="review">审查</button>
+            <button class="btn sm" type="button" data-ide-action="fix">找 Bug</button>
+            <button class="btn sm" type="button" data-ide-action="refactor">重构</button>
+            <button class="btn sm" type="button" data-ide-action="tests">写测试</button>
+          </div>
+          <textarea class="textarea" id="ideAsk" placeholder="让 AI 写代码 / 改代码 / 解释当前文件（Ctrl+Enter 发送）"></textarea>
+          <div class="row" style="margin-top:6px"><button class="btn primary sm" id="ideSend" type="button">发送给 AI</button><span class="small muted">会带上当前文件内容</span></div>
+        </div>
+      </aside>
+    </div>`;
+
+  const editorEl = $('#ideEditor');
+  const saveActive = async (showToast = false) => {
+    if (!ide.active || !ide.cm) return;
+    const path = ide.active;
+    const content = ide.cm.getValue();
+    ide.drafts[path] = content;
+    try {
+      await api('/files', { method: 'POST', body: JSON.stringify({ path, content }) });
+      ide.dirty[path] = false;
+      const saved = $('#ideSaved');
+      if (saved) saved.textContent = '已保存';
+      if (showToast) toast('已保存 ' + path);
+      renderTabs();
+    } catch (e) { toast('保存失败：' + e.message, true); }
+  };
+  const codeBlock = (text) => {
+    const m = String(text || '').match(/```(?:python|py)?\s*\n([\s\S]*?)```/i);
+    return m ? m[1].replace(/\s+$/, '') + '\n' : null;
+  };
+  const renderTabs = () => {
+    const tabs = $('#ideTabs');
+    if (!tabs) return;
+    tabs.innerHTML = ide.open.map(path => `<button class="ide-tab ${path === ide.active ? 'active' : ''}" type="button" data-tabfile="${esc(path)}">
+      <span>${esc(path.split('/').pop())}</span>${ide.dirty[path] ? '<i></i>' : ''}<em data-closefile="${esc(path)}">×</em></button>`).join('') || '<span class="small muted" style="padding:8px">没有打开的文件</span>';
+    $$('.ide-tab', tabs).forEach(tab => tab.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-closefile]')) {
+        const path = e.target.closest('[data-closefile]').dataset.closefile;
+        await saveActive();
+        ide.open = ide.open.filter(p => p !== path);
+        if (ide.active === path) ide.active = ide.open[ide.open.length - 1] || null;
+        if (ide.active && !(ide.active in ide.drafts)) {
+          try { ide.drafts[ide.active] = (await api('/files?path=' + encodeURIComponent(ide.active))).content; } catch (err) { toast(err.message, true); }
+        }
+        renderIDE($('#view'));
+        return;
+      }
+      await openFile(tab.dataset.tabfile);
+    }));
+  };
+  const renderFiles = () => {
+    $('#ideFileCount').textContent = ide.files.length + ' 个';
+    $('#ideFiles').innerHTML = ide.files.length ? ide.files.map(path => {
+      const parts = path.split('/');
+      return `<button class="ide-file ${path === ide.active ? 'active' : ''}" type="button" data-file="${esc(path)}" title="${esc(path)}">
+        <span>${esc(parts.pop())}</span><small>${esc(parts.join('/'))}${parts.length ? '/' : ''}</small></button>`;
+    }).join('') : '<div class="empty"><b>工作区是空的</b>新建一个文件开始。</div>';
+    $$('[data-file]', $('#ideFiles')).forEach(b => b.addEventListener('click', () => openFile(b.dataset.file)));
+  };
+  let renderIdeChat = () => {};
+  let sendIde = async () => {};
+  const openFile = async (path) => {
+    if (!path) return;
+    await saveActive();
+    if (!(path in ide.drafts)) {
+      try { ide.drafts[path] = (await api('/files?path=' + encodeURIComponent(path))).content; }
+      catch (e) { toast('读取失败：' + e.message, true); return; }
+    }
+    if (!ide.open.includes(path)) ide.open.push(path);
+    ide.active = path;
+    renderIDE($('#view'));
+  };
+
+  if (ide.active) {
+    const mode = ide.active.endsWith('.py') ? 'python' : null;
+    ide.cm = CodeMirror(editorEl, {
+      value: ide.drafts[ide.active] || '', mode, lineNumbers: true, lineWrapping: false,
+      indentUnit: 4, tabSize: 4, indentWithTabs: false, matchBrackets: true, autoCloseBrackets: true,
+      styleActiveLine: true, extraKeys: { 'Ctrl-S': () => saveActive(true), 'Cmd-S': () => saveActive(true) },
+    });
+    ide.cm.on('change', () => {
+      if (!ide.active) return;
+      const path = ide.active;
+      ide.drafts[path] = ide.cm.getValue();
+      ide.dirty[path] = true;
+      const saved = $('#ideSaved');
+      if (saved) saved.textContent = '未保存…';
+      renderTabs();
+      clearTimeout(ide.timer);
+      ide.timer = setTimeout(() => { if (ide.active === path) saveActive(false); }, 900);
+    });
+    setTimeout(() => ide.cm && ide.cm.refresh(), 60);
+  } else {
+    editorEl.innerHTML = '<div class="empty"><b>还没有文件</b>点「新建文件」开始写代码。</div>';
+  }
+  renderFiles();
+  renderTabs();
+
+  renderIdeChat = () => {
+    const box = $('#ideChat');
+    if (!box) return;
+    if (!ide.chat.length) {
+      box.innerHTML = '<div class="empty"><b>AI 结对编程</b>它会看到当前文件内容。先点一个快捷操作，或直接描述你要写什么。</div>';
+      return;
+    }
+    box.innerHTML = ide.chat.map((m, i) => `<div class="ide-msg ${m.role}"><div class="ide-role">${m.role === 'user' ? '你' : 'AI'}</div><div class="ide-text">${md(m.content || '')}</div>${m.role === 'assistant' && codeBlock(m.content) ? `<button class="btn sm" type="button" data-apply-code="${i}">应用到编辑器</button>` : ''}</div>`).join('');
+    $$('[data-apply-code]', box).forEach(b => b.addEventListener('click', async () => {
+      const code = codeBlock(ide.chat[Number(b.dataset.applyCode)].content);
+      if (!code || !ide.cm) { toast('没有可应用的代码块', true); return; }
+      ide.cm.setValue(code);
+      ide.dirty[ide.active] = true;
+      renderTabs();
+      await saveActive(false);
+      toast('已写入编辑器，可继续修改');
+    }));
+    box.scrollTop = box.scrollHeight;
+  };
+  sendIde = async (override) => {
+    if (ide.busy) return;
+    const input = $('#ideAsk');
+    const instruction = String(override != null ? override : (input ? input.value : '')).trim();
+    if (!instruction) { toast('输入要 AI 做什么', true); return; }
+    if (!state.models.length) { toast('请先在「模型」里配置 Provider/模型', true); return; }
+    const history = ide.chat.slice(-8).map(m => ({ role: m.role, content: m.content }));
+    ide.chat.push({ role: 'user', content: instruction });
+    ide.busy = true;
+    renderIdeChat();
+    const sendBtn = $('#ideSend');
+    if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = '思考中…'; }
+    try {
+      const r = await api('/ide/assist', { method: 'POST', body: JSON.stringify({
+        filename: ide.active || 'main.py', code: ide.cm ? ide.cm.getValue() : '', instruction, history,
+      }) });
+      ide.chat.push({ role: 'assistant', content: r.text || '' });
+    } catch (e) {
+      ide.chat.push({ role: 'assistant', content: '**请求失败：** ' + e.message });
+    } finally {
+      ide.busy = false;
+      if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = '发送给 AI'; }
+      if (!override && input) input.value = '';
+      renderIdeChat();
+    }
+  };
+  renderIdeChat();
+
+  $('#ideNewFile').addEventListener('click', () => {
+    openModal(`<div class="modal-head"><h2>新建文件</h2><button class="modal-close" data-close>×</button></div>
+      <label class="label">文件名（可以带目录，例如 utils/helpers.py）</label><input class="input" id="ideNewName" value="new.py">
+      <div class="row" style="margin-top:10px"><button class="btn primary" id="ideCreate">创建</button></div>`);
+    $('#ideCreate').addEventListener('click', async () => {
+      const name = $('#ideNewName').value.trim();
+      if (!name) { toast('文件名不能为空', true); return; }
+      if (ide.files.includes(name)) { toast('文件已存在', true); return; }
+      try {
+        await api('/files', { method: 'POST', body: JSON.stringify({ path: name, content: '' }) });
+        closeModal();
+        ide.drafts[name] = '';
+        if (!ide.open.includes(name)) ide.open.push(name);
+        ide.active = name;
+        await renderIDE($('#view'));
+        toast('已创建 ' + name);
+      } catch (e) { toast(e.message, true); }
+    });
+  });
+  $('#ideImportBtn').addEventListener('click', () => $('#ideImportFile').click());
+  $('#ideImportFile').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const content = await file.text();
+      const path = file.name;
+      await api('/files', { method: 'POST', body: JSON.stringify({ path, content }) });
+      ide.drafts[path] = content;
+      if (!ide.open.includes(path)) ide.open.push(path);
+      ide.active = path;
+      await renderIDE($('#view'));
+      toast('已导入 ' + path);
+    } catch (err) { toast('导入失败：' + err.message, true); }
+  });
+  $('#ideRefresh').addEventListener('click', async () => { await saveActive(); renderIDE($('#view')); });
+  $('#ideSave').addEventListener('click', () => saveActive(true));
+  $('#ideDownload').addEventListener('click', () => {
+    if (!ide.active || !ide.cm) return;
+    const blob = new Blob([ide.cm.getValue()], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = ide.active.split('/').pop();
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $('#ideClearConsole').addEventListener('click', () => { ide.output = ''; $('#ideOutput').textContent = '已清空'; });
+  $('#ideDeleteFile').addEventListener('click', () => {
+    if (!ide.active) { toast('没有选中的文件', true); return; }
+    const path = ide.active;
+    openModal(`<div class="modal-head"><h2>删除文件</h2><button class="modal-close" data-close>×</button></div>
+      <p>确定删除 <code>${esc(path)}</code>？此操作不能撤销。</p>
+      <div class="row" style="margin-top:10px"><button class="btn danger" id="ideConfirmDel">删除</button><button class="btn" data-close>取消</button></div>`);
+    $('#ideConfirmDel').addEventListener('click', async () => {
+      try {
+        await api('/files?path=' + encodeURIComponent(path), { method: 'DELETE' });
+        closeModal();
+        delete ide.drafts[path]; delete ide.dirty[path];
+        ide.open = ide.open.filter(p => p !== path);
+        ide.files = ide.files.filter(p => p !== path);
+        ide.active = ide.open[ide.open.length - 1] || null;
+        await renderIDE($('#view'));
+        toast('已删除 ' + path);
+      } catch (e) { toast(e.message, true); }
+    });
+  });
+  $('#ideRun').addEventListener('click', async () => {
+    if (!ide.cm) return;
+    await saveActive(false);
+    const btn = $('#ideRun'); const out = $('#ideOutput');
+    btn.disabled = true; btn.textContent = '运行中…';
+    out.textContent = '正在加载 Python 运行环境（首次约 10 秒）…';
+    try {
+      const r = await api('/code/run', { method: 'POST', body: JSON.stringify({ code: ide.cm.getValue() }) });
+      let text = '';
+      if (r.stdout) text += r.stdout;
+      if (r.stderr) text += (text ? '\n' : '') + r.stderr;
+      if (r.error) text += (text ? '\n' : '') + '错误：' + r.error;
+      if (!text) text = r.note || '（没有输出）';
+      if (r.ok === false && r.blocked) text = '已拒绝运行：' + (r.error || '') + '\n\n' + (r.blocked || []).map(x => x.title + '（第 ' + x.line + ' 行）').join('\n');
+      ide.output = text;
+      out.textContent = text;
+    } catch (e) { out.textContent = '运行失败：' + e.message; }
+    finally { btn.disabled = false; btn.textContent = '运行'; }
+  });
+  const actions = {
+    explain: '请解释当前代码：它做什么、关键流程、输入输出，以及潜在问题。',
+    review: '请审查当前代码，列出最重要的问题（正确性、安全、可维护性）和修复顺序，必要时给代码。',
+    fix: '请找出当前代码中的 bug 并修复。输出修复后的完整代码（放在 ```python 代码块），并简短说明改了什么。',
+    refactor: '请重构当前代码，保持行为不变。输出完整重构代码（```python 代码块）和主要改动理由。',
+    tests: '请为当前代码编写 pytest 测试，覆盖正常、边界和异常。输出测试代码（```python 代码块）。',
+  };
+  $$('[data-ide-action]').forEach(b => b.addEventListener('click', () => sendIde(actions[b.dataset.ideAction])));
+  $('#ideSend').addEventListener('click', () => sendIde());
+  $('#ideAsk').addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); sendIde(); } });
+}
+
 function renderCode(root) {
   root.innerHTML = `<div class="page-head"><div><h2>代码工具箱</h2><p>语法/静态分析、安全扫描、格式化、解释、重构、测试生成、依赖风险、受限沙箱运行。</p></div></div>
     <div class="code-layout">
