@@ -469,14 +469,7 @@ function renderModels(root) {
   $$('[data-defaultm]', box).forEach(b => b.addEventListener('click', async () => {
     await api('/models/' + b.dataset.defaultm, { method: 'PUT', body: JSON.stringify({ is_default: true }) }); await loadCore(); renderModels(root);
   }));
-  $$('[data-delp]', box).forEach(b => b.addEventListener('click', async () => {
-    if (!confirm('删除 Provider 及其模型？')) return;
-    await api('/providers/' + b.dataset.delp, { method: 'DELETE' }); await loadCore(); renderModels(root);
-  }));
-  $$('[data-delm]', box).forEach(b => b.addEventListener('click', async () => {
-    if (!confirm('删除模型？')) return;
-    await api('/models/' + b.dataset.delm, { method: 'DELETE' }); await loadCore(); renderModels(root);
-  }));
+  // Delete buttons (provider/model) are handled by the document-level delegated listener in bindDeleteDelegation().
 }
 
 /* ------------------------------------------------------------------ agent */
@@ -503,9 +496,7 @@ async function renderAgent(root) {
       <div id="memList" style="margin-top:10px"></div>
     </div>`;
   $('#memList').innerHTML = state.memories.length ? state.memories.map(m => `<div class="model-row"><div class="grow"><span class="tag">${esc(m.kind)}</span> ${esc(m.content)}<br><span class="small muted">${new Date(m.created_at * 1000).toLocaleString('zh-CN')}</span></div><button class="btn sm danger" data-delmem="${m.id}">删除</button></div>`).join('') : '<div class="small muted">还没有长期记忆。</div>';
-  $$('[data-delmem]').forEach(b => b.addEventListener('click', async () => {
-    await api('/memories/' + b.dataset.delmem, { method: 'DELETE' }); renderAgent(root);
-  }));
+
   $('#addMem').addEventListener('click', async () => {
     const v = $('#memInput').value.trim(); if (!v) return;
     await api('/memories', { method: 'POST', body: JSON.stringify({ content: v }) }); $('#memInput').value = ''; renderAgent(root);
@@ -576,10 +567,6 @@ async function renderMcp(root) {
     try { const r = await api('/mcp/servers/' + id + '/test', { method: 'POST', body: '{}' }); toast('连接成功，发现 ' + (r.tools || []).length + ' 个工具'); }
     catch (e) { toast(e.message, true); }
     renderMcp(root);
-  }));
-  $$('[data-del]').forEach(b => b.addEventListener('click', async () => {
-    if (!confirm('删除 MCP 服务？')) return;
-    await api('/mcp/servers/' + b.dataset.del, { method: 'DELETE' }); renderMcp(root);
   }));
 }
 
@@ -903,8 +890,46 @@ def calculate(expr):
 
 state.code = SAMPLE_CODE;
 
+function bindDeleteDelegation() {
+  document.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-delp],[data-delm],[data-del],[data-delmem]');
+    if (!btn || btn.disabled) return;
+    e.preventDefault();
+    e.stopPropagation();
+    btn.disabled = true;
+    const label = btn.textContent;
+    btn.textContent = '删除中…';
+    try {
+      if (btn.dataset.delp) {
+        await api('/providers/' + btn.dataset.delp, { method: 'DELETE' });
+        toast('Provider 已删除');
+        await loadCore();
+        if (state.view === 'models') renderModels($('#view'));
+      } else if (btn.dataset.delm) {
+        await api('/models/' + btn.dataset.delm, { method: 'DELETE' });
+        toast('模型已删除');
+        await loadCore();
+        if (state.view === 'models') renderModels($('#view'));
+      } else if (btn.dataset.del) {
+        await api('/mcp/servers/' + btn.dataset.del, { method: 'DELETE' });
+        toast('MCP 服务已删除');
+        if (state.view === 'mcp') renderMcp($('#view'));
+      } else if (btn.dataset.delmem) {
+        await api('/memories/' + btn.dataset.delmem, { method: 'DELETE' });
+        toast('记忆已删除');
+        if (state.view === 'agent') renderAgent($('#view'));
+      }
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = label;
+      toast('删除失败：' + (err.message || err), true);
+    }
+  });
+}
+
 function bindGlobal() {
   $$('.nav-item').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+  bindDeleteDelegation();
   $('#btnRefresh').addEventListener('click', async () => { await loadCore(); renderView(); toast('已刷新'); });
   $('#btnToken').addEventListener('click', () => {
     openModal(`<div class="modal-head"><h2>API Token</h2><button class="modal-close" data-close>×</button></div>

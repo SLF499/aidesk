@@ -76,7 +76,9 @@ button { cursor: pointer; }
 .small { font-size: 10.5px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .spread { justify-content: space-between; }
-.btn { border: 1px solid var(--line-2); background: rgba(255, 255, 255, .03); color: var(--ink-2); border-radius: 8px; padding: 7px 11px; font-size: 11.5px; }
+.btn { border: 1px solid var(--line-2); background: rgba(255, 255, 255, .03); color: var(--ink-2); border-radius: 8px; padding: 7px 11px; font-size: 11.5px; cursor: pointer; pointer-events: auto; transition: border-color .12s, background .12s, color .12s, transform .08s; }
+.btn:hover { border-color: var(--accent); color: #fff; background: rgba(124, 140, 255, .12); }
+.btn:active { transform: translateY(1px); }
 .btn:hover { border-color: var(--accent); color: #fff; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #0c1020; font-weight: 600; }
 .btn.primary:hover { background: #93a0ff; }
