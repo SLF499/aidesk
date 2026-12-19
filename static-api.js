@@ -679,7 +679,7 @@
       if (!p) return err('Provider 不存在', 404);
       if (method === 'PUT') { p.name = String(payload.name || p.name); p.base_url = String(payload.base_url || p.base_url).replace(/\/+$/, ''); if (payload.api_key) p.api_key = String(payload.api_key); p.updated_at = now(); save(); return jsonResponse({ ok: true }); }
       if (method === 'DELETE') {
-        db.providers = db.providers.filter(x => x.id !== id);
+        db.providers = db.providers.filter(x => String(x.id) !== String(id));
         db.models = db.models.filter(x => String(x.provider_id) !== String(id)); save(); return jsonResponse({ ok: true });
       }
       if (method === 'POST' && seg[2] === 'test') {
@@ -714,7 +714,7 @@
         if (payload.is_default != null) m.is_default = !!payload.is_default;
         save(); return jsonResponse({ ok: true });
       }
-      if (method === 'DELETE') { db.models = db.models.filter(x => x.id !== id); save(); return jsonResponse({ ok: true }); }
+      if (method === 'DELETE') { db.models = db.models.filter(x => String(x.id) !== String(id)); save(); return jsonResponse({ ok: true }); }
       if (method === 'POST' && seg[2] === 'test') {
         const t0 = performance.now();
         try {
@@ -738,7 +738,7 @@
       if (!s) return err('会话不存在', 404);
       if (method === 'GET') return jsonResponse({ ok: true, session: s, messages: sessionMessages(id).map(m => ({ id: m.id, role: m.role, content: m.content, tool_calls: m.tool_calls || [], tool_call_id: m.tool_call_id || '', created_at: m.created_at })) });
       if (method === 'PUT') { s.title = payload.title != null ? String(payload.title) : s.title; if (payload.model_id != null) s.model_id = payload.model_id; if (payload.role_id != null) s.role_id = payload.role_id; if (payload.system_prompt != null) s.system_prompt = String(payload.system_prompt); s.updated_at = now(); save(); return jsonResponse({ ok: true }); }
-      if (method === 'DELETE') { db.sessions = db.sessions.filter(x => x.id !== id); db.messages = db.messages.filter(x => String(x.session_id) !== String(id)); save(); return jsonResponse({ ok: true }); }
+      if (method === 'DELETE') { db.sessions = db.sessions.filter(x => String(x.id) !== String(id)); db.messages = db.messages.filter(x => String(x.session_id) !== String(id)); save(); return jsonResponse({ ok: true }); }
       return err('未知会话操作', 404);
     }
     if (head === 'chat' && seg[1] === 'stream') {
@@ -755,7 +755,7 @@
     if (head === 'memories') {
       if (method === 'GET') return jsonResponse({ ok: true, items: query.get('q') ? memorySearch(query.get('q'), 50) : db.memories.slice(-100).reverse() });
       if (method === 'POST') { const c = String(payload.content || '').trim(); if (!c) return err('content 为空'); const m = { id: newId('mem'), kind: payload.kind || 'fact', content: c, tags: payload.tags || 'manual', session_id: payload.session_id || null, created_at: now() }; db.memories.push(m); save(); return jsonResponse({ ok: true, id: m.id }); }
-      if (method === 'DELETE') { db.memories = db.memories.filter(x => x.id !== seg[1]); save(); return jsonResponse({ ok: true }); }
+      if (method === 'DELETE') { db.memories = db.memories.filter(x => String(x.id) !== String(seg[1])); save(); return jsonResponse({ ok: true }); }
       return err('未知记忆操作', 404);
     }
     if (head === 'roles') {
@@ -765,7 +765,7 @@
       const r = find('roles', id);
       if (!r) return err('角色不存在', 404);
       if (method === 'PUT') { r.name = String(payload.name ?? r.name); r.description = String(payload.description ?? r.description); r.system_prompt = String(payload.system_prompt ?? r.system_prompt); save(); return jsonResponse({ ok: true }); }
-      if (method === 'DELETE') { db.roles = db.roles.filter(x => x.id !== id); save(); return jsonResponse({ ok: true }); }
+      if (method === 'DELETE') { db.roles = db.roles.filter(x => String(x.id) !== String(id)); save(); return jsonResponse({ ok: true }); }
       return err('未知角色操作', 404);
     }
     if (head === 'prompts') {
@@ -813,7 +813,7 @@
         const s = find('mcp_servers', id);
         if (!s) return err('MCP 服务不存在', 404);
         if (method === 'PUT') { Object.assign(s, { name: payload.name ?? s.name, transport: payload.transport ?? s.transport, preset: payload.preset ?? s.preset, command: payload.command ?? s.command, args: payload.args ?? s.args, env: payload.env ?? s.env, url: payload.url ?? s.url, headers: payload.headers ?? s.headers, enabled: payload.enabled ?? s.enabled, updated_at: now() }); save(); return jsonResponse({ ok: true }); }
-        if (method === 'DELETE') { db.mcp_servers = db.mcp_servers.filter(x => x.id !== id); save(); return jsonResponse({ ok: true }); }
+        if (method === 'DELETE') { db.mcp_servers = db.mcp_servers.filter(x => String(x.id) !== String(id)); save(); return jsonResponse({ ok: true }); }
         if (method === 'POST' && seg[3] === 'test') {
           try { const r = await mcpTest(s); s.status = 'connected'; s.tools = r.tools || []; s.updated_at = now(); save(); return jsonResponse({ ok: true, tools: s.tools, server_info: r.server_info || {} }); }
           catch (e) { s.status = 'error'; save(); return jsonResponse({ ok: false, error: e.message }, 400); }
