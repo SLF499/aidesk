@@ -396,6 +396,7 @@ function renderModels(root) {
         <div><label class="label">Base URL *</label><input class="input" id="pBase" value="${noProvider ? 'https://api.deepseek.com' : ''}" placeholder="https://api.deepseek.com"></div>
         <div class="full"><label class="label">API Key</label><input class="input" id="pKey" type="password" placeholder="sk-...（本地加密保存）"></div>
       </div>
+      <p class="small muted">已有 Provider 时不要在这里重复添加；Key 已保存在下方。需要补填或更换 Key，点 Provider 行的「更新 Key」。</p>
       <div class="small" id="providerError" style="color:var(--rose);margin-top:8px"></div>
       <div class="row" style="margin-top:6px"><button class="btn primary" id="addProvider">保存 Provider</button><span class="small muted">名称和 Base URL 必填；Key 可留空（本地模型）</span></div>
     </div>
