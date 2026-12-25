@@ -91,6 +91,32 @@
     if (m.role === 'tool') out.tool_call_id = m.tool_call_id || '';
     return out;
   }
+  // OpenAI-compatible APIs reject a history where an assistant tool_calls
+  // message is not immediately followed by tool messages for every call id.
+  // Older static sessions did not persist tool messages; drop those orphan
+  // tool_calls blocks so the rest of the session remains usable.
+  function sanitizeHistory(messages) {
+    const out = [];
+    for (let i = 0; i < messages.length; i += 1) {
+      const m = messages[i];
+      if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length) {
+        const ids = m.tool_calls.map(c => c.id);
+        const followers = [];
+        let j = i + 1;
+        while (j < messages.length && messages[j].role === 'tool') { followers.push(messages[j]); j += 1; }
+        const got = new Set(followers.map(t => t.tool_call_id));
+        if (ids.every(id => got.has(id))) {
+          out.push(m);
+          ids.forEach(id => followers.filter(t => t.tool_call_id === id).forEach(t => out.push(t)));
+        }
+        i = j - 1;
+        continue;
+      }
+      if (m.role === 'tool') continue;
+      out.push(m);
+    }
+    return out;
+  }
   function memorySearch(query, limit = 8) {
     const q = String(query || '').toLowerCase();
     const tokens = q.split(/[\s,，。;；:：/]+/).filter(x => x.length >= 2);
@@ -577,7 +603,7 @@ if __name__ == "__main__":
     const role = find('roles', payload.role_id || session.role_id) || db.roles[0];
     const userText = String(payload.message || '').trim();
     if (!userText) { yield { type: 'error', error: '输入为空' }; yield { type: 'done' }; return; }
-    const prior = sessionMessages(session.id).map(messageForLLM);
+    const prior = sanitizeHistory(sessionMessages(session.id).map(messageForLLM));
     const userMsg = saveMessage(session.id, 'user', userText);
     if (!session.title || session.title === '新会话') session.title = userText.replace(/\s+/g, ' ').slice(0, 28);
     session.model_id = model.id;
@@ -600,8 +626,11 @@ if __name__ == "__main__":
       const mem = memoryContext(userText);
       const system = SYSTEM + (role ? '\n角色设定：\n' + role.system_prompt : '')
         + (summary ? '\n会话摘要：\n' + summary : '') + (mem ? '\n长期记忆：\n' + mem : '');
+      // Slice first, then sanitize: a window boundary may split a tool call
+      // pair; orphan tool messages/assistant tool_calls must not be sent.
+      const recentHistory = sanitizeHistory(history.slice(-window));
       const messages = [{ role: 'system', content: system }]
-        .concat(history.slice(-window)).concat([{ role: 'user', content: userText }]);
+        .concat(recentHistory).concat([{ role: 'user', content: userText }]);
       let finalContent = '';
       let usage = {};
       while (step < maxSteps) {
@@ -638,8 +667,10 @@ if __name__ == "__main__":
             args_json: JSON.stringify(args), result_json: JSON.stringify(result), status,
             error: status === 'error' ? String(result.error || '') : '', duration_ms: duration, created_at: now() });
           save();
+          const toolContent = JSON.stringify(result).slice(0, 20000);
+          saveMessage(session.id, 'tool', toolContent, [], call.id);
           yield { type: 'tool_result', id: call.id, name: fn.name, result, duration_ms: duration, status, step };
-          messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 20000) });
+          messages.push({ role: 'tool', tool_call_id: call.id, content: toolContent });
         }
         if (step >= maxSteps) throw new Error('达到最大步数 ' + maxSteps + '，任务未完成');
       }
