@@ -1,6 +1,7 @@
 /* AIDesk frontend: vanilla SPA, no build step. */
 'use strict';
 
+const IS_STATIC = !!window.__AIDESK_STATIC__;
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
@@ -383,7 +384,7 @@ function handleEvent(ev, ai, status) {
 function renderModels(root) {
   const noProvider = !state.providers.length;
   root.innerHTML = `
-    <div class="page-head"><div><h2>模型管理</h2><p>兼容 OpenAI API 格式；Key 保存在当前浏览器，下次不用重填（无痕/清站点数据除外）。支持多家 Provider 与快速切换。</p></div>
+    <div class="page-head"><div><h2>模型管理</h2><p>兼容 OpenAI API 格式；${IS_STATIC ? 'Key 保存在当前浏览器，下次不用重填（无痕/清站点数据除外）。' : 'Key 加密保存在本机 SQLite，不用每次重填。'}支持多家 Provider 与快速切换。</p></div>
       <button class="btn primary" id="toggleProvider">+ 添加 Provider</button></div>
     <div class="card mcp-form" id="providerForm">
       <h3>新增 Provider</h3>
@@ -515,7 +516,7 @@ function renderModels(root) {
     const p = state.providers.find(x => String(x.id) === String(b.dataset.editkey));
     if (!p) return;
     openModal(`<div class="modal-head"><h2>更新 API Key</h2><button class="modal-close" data-close>×</button></div>
-      <p class="small muted">${esc(p.name)} · ${esc(p.base_url)}。当前：${esc(p.api_key_masked || '未保存')}。Key 只保存在当前浏览器。</p>
+      <p class="small muted">${esc(p.name)} · ${esc(p.base_url)}。当前：${esc(p.api_key_masked || '未保存')}。${IS_STATIC ? 'Key 只保存在当前浏览器。' : 'Key 将加密保存到本机 SQLite。'}</p>
       <input class="input" id="editPKey" type="password" placeholder="输入新的 API Key">
       <div class="row" style="margin-top:10px"><button class="btn primary" id="saveEditKey">保存新 Key</button></div>`);
     $('#saveEditKey').addEventListener('click', async () => {
@@ -584,7 +585,7 @@ async function renderMcp(root) {
       </div>
       <div class="form-grid">
         <div><label class="label">名称</label><input class="input" id="mcName" placeholder="demo"></div>
-        <div><label class="label">Transport</label><select class="select" id="mcTransport"><option value="stdio">stdio</option><option value="http">http</option><option value="local">内置 MCP（浏览器）</option></select></div>
+        <div><label class="label">Transport</label><select class="select" id="mcTransport"><option value="stdio">stdio</option><option value="http">http</option><option value="local">内置 MCP（${IS_STATIC ? '浏览器' : '后端'}）</option></select></div>
         <div><label class="label">内置 Preset（local）</label><select class="select" id="mcPreset">
           <option value="demo">Demo（echo/now/add/reverse）</option>
           <option value="weather">天气（Open-Meteo）</option>
@@ -619,7 +620,7 @@ async function renderMcp(root) {
       toast('MCP 服务已保存'); renderMcp(root);
     } catch (e) { toast(e.message, true); }
   });
-  $('#mcpList').innerHTML = state.mcp.length ? state.mcp.map(s => `<div class="card mcp-server"><div class="provider-head"><div><h3>${esc(s.name)} <span class="tag ${s.status === 'connected' ? 'ok' : s.status === 'error' ? 'err' : ''}">${esc(s.status)}</span></h3><p>${s.transport === 'local' ? '浏览器内置 · ' + esc(s.preset || 'demo') : s.transport === 'http' ? 'HTTP · ' + esc(s.url) : 'stdio · ' + esc(s.command) + ' ' + esc((s.args || []).join(' '))}</p></div>
+  $('#mcpList').innerHTML = state.mcp.length ? state.mcp.map(s => `<div class="card mcp-server"><div class="provider-head"><div><h3>${esc(s.name)} <span class="tag ${s.status === 'connected' ? 'ok' : s.status === 'error' ? 'err' : ''}">${esc(s.status)}</span></h3><p>${s.transport === 'local' ? (IS_STATIC ? '浏览器内置 · ' : '后端内置 · ') + esc(s.preset || 'demo') : s.transport === 'http' ? 'HTTP · ' + esc(s.url) : 'stdio · ' + esc(s.command) + ' ' + esc((s.args || []).join(' '))}</p></div>
     <div class="row"><button class="btn sm" data-test="${s.id}">测试 / 发现</button><button class="btn sm danger" data-del="${s.id}">删除</button></div></div>
     <div class="mcp-tools">${(s.tools || []).map(t => `<span class="tag">${esc(t.name)}</span>`).join('') || '<span class="small muted">未发现工具</span>'}</div></div>`).join('') : '<div class="empty"><b>还没有 MCP 服务</b>添加 demo：command=python，args=["mcp_servers/demo_server.py"]</div>';
   $$('[data-test]').forEach(b => b.addEventListener('click', async () => {
@@ -748,7 +749,7 @@ async function renderIDE(root) {
     hideAI: localStorage.getItem('aidesk.ide.hideAI') === '1',
     hideFiles: localStorage.getItem('aidesk.ide.hideFiles') === '1',
   };
-  root.innerHTML = `<div class="page-head"><div><h2>代码工作区</h2><p>独立的多文件编程区：文件树、编辑器、运行终端和 AI 结对助手。文件保存在浏览器虚拟工作区，和「工具」里的文件互通。</p></div>
+  root.innerHTML = `<div class="page-head"><div><h2>代码工作区</h2><p>独立的多文件编程区：文件树、编辑器、运行终端和 AI 结对助手。${IS_STATIC ? '文件保存在浏览器虚拟工作区，和「工具」里的文件互通。' : '文件保存在本机 data/workspace，和「工具」里的文件互通。'}</p></div>
     <div class="row ide-head-actions">
       <button class="btn" id="ideNewFile" type="button">+ 新建文件</button>
       <button class="btn" id="ideImportBtn" type="button">导入文件</button>
@@ -1262,7 +1263,7 @@ async function renderSettings(root) {
       </div>
     </div>
     <div class="settings-card" style="margin-top:10px"><h3>配置备份</h3>
-      <p>静态版的数据只存在当前浏览器。换浏览器、清站点数据或换设备前，可以先导出；导出文件包含 API Key，请不要分享。</p>
+      <p>${IS_STATIC ? '静态版的数据只存在当前浏览器。换浏览器、清站点数据或换设备前，可以先导出；导出文件包含 API Key，请不要分享。' : 'Flask 版数据在 SQLite；导出文件包含明文 API Key，可用于备份/迁移，请不要分享。'}</p>
       <div class="row" style="margin-top:8px">
         <button class="btn" id="exportCfg" type="button">导出配置</button>
         <button class="btn" id="importCfgBtn" type="button">导入配置</button>
@@ -1270,10 +1271,13 @@ async function renderSettings(root) {
       </div>
     </div>
     <div class="settings-card" style="margin-top:10px"><h3>安全边界</h3>
-      <p>· API Key 保存在当前浏览器的 localStorage；静态版没有后端，不会上传到本服务。</p>
+      ${IS_STATIC ? `<p>· API Key 保存在当前浏览器的 localStorage；静态版没有后端，不会上传到本服务。</p>
       <p>· 文件工具只能访问浏览器虚拟工作区；代码运行发生在 Pyodide 中，不是容器隔离，不要运行不可信代码。</p>
       <p>· MCP 内置 Demo 在浏览器运行；HTTP MCP 与外部 API 请求由浏览器直接发出。</p>
-      <p>· 浏览器版没有服务端 Token 鉴权；如需要服务端限流/隔离，请使用 Flask 完整版。</p>
+      <p>· 浏览器版没有服务端 Token 鉴权；如需要服务端限流/隔离，请使用 Flask 完整版。</p>` : `<p>· API Key 使用 Fernet 加密后存 SQLite，接口只返回掩码；支持 Token 与限流。</p>
+      <p>· 文件工具限制在 data/workspace；代码运行是受限子进程 + 超时，不是容器隔离，不要运行不可信代码。</p>
+      <p>· MCP stdio 会执行管理员配置的命令，只添加可信 Server；HTTP MCP 由后端发起。</p>
+      <p>· Flask 版有 Token 鉴权、请求体上限、频率限制和审计日志；默认只监听 127.0.0.1。</p>`}
     </div>`;
   $('#saveToken').addEventListener('click', () => { localStorage.setItem('aidesk.token', $('#setToken').value.trim()); toast('Token 已保存'); });
   $('#clearSessions').addEventListener('click', async () => {
