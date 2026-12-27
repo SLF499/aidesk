@@ -23,6 +23,10 @@ const state = {
   selectedPrompt: null,
   code: '',
   codeResult: null,
+  codeAnalysis: null,
+  codeAnalysisCode: '',
+  codeAnalyzing: false,
+  codeDeps: null,
   codeTab: 'overview',
   streaming: false,
   useTools: localStorage.getItem('aidesk.useTools') !== '0',
@@ -1097,7 +1101,7 @@ function renderCode(root) {
     autoCloseBrackets: true, matchBrackets: true, styleActiveLine: true,
   });
   state.cm.setValue(state.code || '');
-  state.cm.on('change', () => state.code = state.cm.getValue());
+  state.cm.on('change', () => { state.code = state.cm.getValue(); state.codeDeps = null; scheduleAnalyze(); });
   state.codeTab = 'overview';
   renderCodeResult();
   $$('.result-tab').forEach(b => b.addEventListener('click', () => {
@@ -1106,12 +1110,44 @@ function renderCode(root) {
     renderCodeResult();
   }));
   const code = () => state.cm.getValue();
+  let analyzeSeq = 0;
+  async function analyzeNow() {
+    const current = code();
+    const seq = ++analyzeSeq;
+    state.codeAnalyzing = true;
+    if (state.codeTab === 'overview') renderCodeResult();
+    try {
+      const d = await api('/code/analyze', { method: 'POST', body: JSON.stringify({ code: current }) });
+      if (seq !== analyzeSeq) return;
+      state.codeAnalysis = d;
+      state.codeAnalysisCode = current;
+      state.codeAnalyzing = false;
+      if (state.codeTab === 'overview') renderCodeResult();
+    } catch (e) {
+      if (seq === analyzeSeq) {
+        state.codeAnalyzing = false;
+        if (state.codeTab === 'overview') renderCodeResult();
+        toast('分析失败：' + e.message, true);
+      }
+    }
+  }
+  function scheduleAnalyze() {
+    clearTimeout(state.codeAnalyzeTimer);
+    state.codeAnalyzeTimer = setTimeout(analyzeNow, 700);
+  }
   async function post(path, payload, label) {
     setCodeBusy(true, label);
-    try { const d = await api(path, { method: 'POST', body: JSON.stringify(payload) }); state.codeResult = Object.assign({ kind: path }, d); renderCodeResult(); }
+    try {
+      const d = await api(path, { method: 'POST', body: JSON.stringify(payload) });
+      if (path === '/code/analyze') { state.codeAnalysis = d; state.codeAnalysisCode = code(); state.codeDeps = null; }
+      if (path === '/code/deps') state.codeDeps = d.findings || [];
+      state.codeResult = Object.assign({ kind: path }, d);
+      renderCodeResult();
+    }
     catch (e) { state.codeResult = { kind: 'error', error: e.message }; renderCodeResult(); toast(e.message, true); }
     finally { setCodeBusy(false); }
   }
+  if (!state.codeAnalysis || state.codeAnalysisCode !== state.code) analyzeNow();
   $('#btnAnalyze').addEventListener('click', () => post('/code/analyze', { code: code() }, '分析中…'));
   $('#btnFormat').addEventListener('click', async () => {
     setCodeBusy(true, '格式化…');
@@ -1141,7 +1177,28 @@ function renderCodeResult() {
   const box = $('#codeResult');
   if (!box) return;
   const r = state.codeResult;
-  if (!r) { box.innerHTML = '<div class="empty"><b>从「分析」开始</b>或直接运行代码。结果会显示在这里。</div>'; return; }
+  if (state.codeTab === 'overview') {
+    const a = state.codeAnalysis;
+    if (!a) {
+      box.innerHTML = `<div class="empty">${state.codeAnalyzing ? '正在分析当前代码…' : '正在准备分析…'}</div>`;
+      return;
+    }
+    let html = `<div class="score">${a.score ?? '—'}</div><div class="small muted">${esc(a.grade || '')} · ${esc(a.summary || '')}</div>
+      <div class="kv" style="margin-top:10px"><b>行数</b><span>${a.metrics?.lines ?? '-'}</span><b>函数</b><span>${a.metrics?.functions ?? '-'}</span><b>复杂度</b><span>${a.metrics?.complexity ?? '-'}</span><b>导入</b><span>${esc((a.imports || []).join(', ') || '无')}</span></div>`;
+    if (state.codeAnalyzing) html += '<div class="small muted" style="margin-top:8px">正在更新分析…</div>';
+    if (Array.isArray(state.codeDeps)) {
+      html += `<div class="small muted" style="margin-top:12px">依赖风险${state.codeDeps.length ? '（' + state.codeDeps.length + '）' : '：未发现明显风险'}</div>`;
+      html += state.codeDeps.map(f => `<div class="issue"><span class="sev ${esc(f.severity || 'medium')}">${esc(f.severity || 'medium')}</span><div><b>${esc(f.package)}</b> ${esc(f.spec || '')}<br><small>${esc(f.reason || '')}${f.suggested ? ' · 建议 ' + esc(f.suggested) : ''}</small></div></div>`).join('');
+    }
+    box.innerHTML = html;
+    return;
+  }
+  if (state.codeTab === 'issues') {
+    const issues = r?.analysis?.issues || r?.issues || state.codeAnalysis?.issues || [];
+    box.innerHTML = issues.length ? issues.map(i => `<div class="issue"><span class="sev ${esc(i.severity)}">${esc(i.severity)}</span><div><b>L${i.line} ${esc(i.title)}</b><br><small>${esc(i.detail || '')}</small>${i.suggestion ? `<br><small>建议：${esc(i.suggestion)}</small>` : ''}</div></div>`).join('') : '<div class="empty">没有发现问题。</div>';
+    return;
+  }
+  if (!r) { box.innerHTML = '<div class="empty"><b>点击上方按钮开始</b>运行、格式化或 AI 的结果会显示在这里。</div>'; return; }
   if (r.kind === 'loading') { box.innerHTML = `<div class="empty">${esc(r.label || '执行中…')}</div>`; return; }
   if (r.error) { box.innerHTML = `<div class="issue"><span class="sev high">错误</span><div>${esc(r.error)}</div></div>`; return; }
   if (state.codeTab === 'issues') {
@@ -1159,15 +1216,6 @@ function renderCodeResult() {
     box.innerHTML = r.text ? `<pre>${esc(r.text)}</pre>` : (r.summary ? `<pre>${esc(r.summary)}</pre>` : '<div class="empty">还没有 AI 结果。</div>');
     return;
   }
-  // overview
-  const a = r.analysis || r;
-  if (r.kind === '/code/format') { box.innerHTML = `<div class="score">格式化完成</div><div class="small muted">${esc(r.engine || '')} ${esc(r.warning || '')}</div>`; return; }
-  if (r.kind === '/code/deps') {
-    box.innerHTML = `<div class="score">${r.findings?.length || 0}</div><div class="small muted">依赖风险</div>` + (r.findings || []).map(f => `<div class="issue"><span class="sev ${f.severity}">${f.severity}</span><div><b>${esc(f.package)}</b> ${esc(f.spec || '')}<br><small>${esc(f.reason)}</small></div></div>`).join('');
-    return;
-  }
-  box.innerHTML = `<div class="score">${a.score ?? '—'}</div><div class="small muted">${esc(a.grade || '')} · ${esc(a.summary || '')}</div>
-    <div class="kv" style="margin-top:10px"><b>行数</b><span>${a.metrics?.lines ?? '-'}</span><b>函数</b><span>${a.metrics?.functions ?? '-'}</span><b>复杂度</b><span>${a.metrics?.complexity ?? '-'}</span><b>导入</b><span>${esc((a.imports || []).join(', '))}</span></div>`;
 }
 
 /* ------------------------------------------------------------------ tools */
