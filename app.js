@@ -743,14 +743,21 @@ async function renderIDE(root) {
   }
   const model = state.models.find(m => m.is_default) || state.models[0];
 
+  const ui = {
+    aiWidth: Math.max(300, Math.min(640, Number(localStorage.getItem('aidesk.ide.aiWidth')) || 400)),
+    hideAI: localStorage.getItem('aidesk.ide.hideAI') === '1',
+    hideFiles: localStorage.getItem('aidesk.ide.hideFiles') === '1',
+  };
   root.innerHTML = `<div class="page-head"><div><h2>代码工作区</h2><p>独立的多文件编程区：文件树、编辑器、运行终端和 AI 结对助手。文件保存在浏览器虚拟工作区，和「工具」里的文件互通。</p></div>
-    <div class="row">
+    <div class="row ide-head-actions">
       <button class="btn" id="ideNewFile" type="button">+ 新建文件</button>
       <button class="btn" id="ideImportBtn" type="button">导入文件</button>
-      <input type="file" id="ideImportFile" accept=".py,.txt,.md,.json,.js,.html,.css,.csv" hidden>
       <button class="btn" id="ideRefresh" type="button">刷新</button>
+      <button class="btn sm" id="ideToggleFiles" type="button">${ui.hideFiles ? '显示文件' : '隐藏文件'}</button>
+      <button class="btn sm" id="ideToggleAi" type="button">${ui.hideAI ? '显示 AI' : '隐藏 AI'}</button>
+      <input type="file" id="ideImportFile" accept=".py,.txt,.md,.json,.js,.html,.css,.csv" hidden>
     </div></div>
-    <div class="ide-shell">
+    <div class="ide-shell ${ui.hideFiles ? 'hide-files' : ''} ${ui.hideAI ? 'hide-ai' : ''}" id="ideShell" style="--ide-ai-width:${ui.aiWidth}px">
       <aside class="ide-side">
         <div class="ide-head"><b>文件</b><span class="small muted" id="ideFileCount">${ide.files.length} 个</span></div>
         <div class="ide-files" id="ideFiles"></div>
@@ -772,8 +779,9 @@ async function renderIDE(root) {
           <pre id="ideOutput">${esc(ide.output || '点击「运行」执行当前 Python 文件；首次运行会加载 Pyodide。')}</pre>
         </div>
       </section>
+      <div class="ide-resizer" id="ideResizer" title="拖动调整 AI 面板宽度"></div>
       <aside class="ide-ai">
-        <div class="ide-head"><b>AI 编程助手</b><span class="pill">${model ? esc(model.label) : '无模型'}</span></div>
+        <div class="ide-head"><b>AI 编程助手</b><span class="pill">${model ? esc(model.label) : '无模型'}</span><button class="btn sm" id="ideAiClear" type="button" title="清空当前 AI 对话">清空</button></div>
         <div class="ide-ai-body" id="ideChat"></div>
         <div class="ide-ai-input">
           <div class="ide-actions">
@@ -1007,6 +1015,48 @@ async function renderIDE(root) {
     } catch (e) { out.textContent = '运行失败：' + e.message; }
     finally { btn.disabled = false; btn.textContent = '运行'; }
   });
+  $('#ideAiClear').addEventListener('click', () => {
+    if (!ide.chat.length) return;
+    ide.chat = [];
+    renderIdeChat();
+    toast('AI 对话已清空');
+  });
+  const shell = $('#ideShell');
+  const syncIdeUi = () => {
+    shell.classList.toggle('hide-files', ui.hideFiles);
+    shell.classList.toggle('hide-ai', ui.hideAI);
+    $('#ideToggleFiles').textContent = ui.hideFiles ? '显示文件' : '隐藏文件';
+    $('#ideToggleAi').textContent = ui.hideAI ? '显示 AI' : '隐藏 AI';
+    localStorage.setItem('aidesk.ide.hideFiles', ui.hideFiles ? '1' : '0');
+    localStorage.setItem('aidesk.ide.hideAI', ui.hideAI ? '1' : '0');
+    if (ide.cm) setTimeout(() => ide.cm.refresh(), 30);
+  };
+  $('#ideToggleFiles').addEventListener('click', () => { ui.hideFiles = !ui.hideFiles; syncIdeUi(); });
+  $('#ideToggleAi').addEventListener('click', () => { ui.hideAI = !ui.hideAI; syncIdeUi(); });
+  const resizer = $('#ideResizer');
+  resizer.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    resizer.setPointerCapture(e.pointerId);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    const onMove = (ev) => {
+      const rect = shell.getBoundingClientRect();
+      const w = Math.max(300, Math.min(640, rect.right - ev.clientX));
+      ui.aiWidth = Math.round(w);
+      shell.style.setProperty('--ide-ai-width', ui.aiWidth + 'px');
+    };
+    const onUp = () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      localStorage.setItem('aidesk.ide.aiWidth', String(ui.aiWidth));
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (ide.cm) ide.cm.refresh();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
+  syncIdeUi();
   const actions = {
     explain: '请解释当前代码：它做什么、关键流程、输入输出，以及潜在问题。',
     review: '请审查当前代码，列出最重要的问题（正确性、安全、可维护性）和修复顺序，必要时给代码。',
