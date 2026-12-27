@@ -378,3 +378,11 @@ button { cursor: pointer; }
   .ide-ai { grid-column: auto; height: 480px; max-height: 70vh; }
   .ide-shell.hide-files { grid-template-columns: 1fr; }
 }
+
+/* Chat page: keep the conversation inside a bounded scroll panel.
+   The old percentage-height layout could grow with long tool cards and push
+   the composer below the viewport. */
+.main { min-height: 0; overflow: hidden; }
+.view.chat-view { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.chat-layout { flex: 1 1 auto; height: auto; min-height: 0; overflow: hidden; }
+.chat-main { min-height: 0; overflow: hidden; }
